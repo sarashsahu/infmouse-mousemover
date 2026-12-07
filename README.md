@@ -6,9 +6,9 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Features
 
-- **Smart idle detection** — Polls Windows `GetLastInputInfo` every `250 ms` and yields immediately back to `Watching` whenever you move the mouse (`> 3 px`) or press a key.
+- **Auto & Manual trigger modes** — `Auto` (default) watches `GetLastInputInfo` (`250 ms` poll) and yields immediately when you move the mouse (`> 3 px`) or type; `Manual` locks to **Keep Still** and runs only when you start/stop it from the orb, tray, or hotkey.
 - **Keep Still mode (default)** — Resets the Windows idle timer with zero-displacement `SendInput` (`dx=0, dy=0`) and `SetThreadExecutionState` (`ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`) without moving your cursor.
-- **Gentle Move mode** — Optional smoothstep ease-in-out cubic Bezier glides (`14–24` steps at `16 ms` intervals) anchored within `45 px` of where you left the pointer, clamped to the current monitor via `MonitorFromPoint` + `GetMonitorInfoW`, with `±35%` interval jitter.
+- **Gentle Move mode** — Optional smoothstep ease-in-out circular cursor paths (`24–34` steps at `16 ms` intervals) with configurable radius (`8–150 px`, default `28 px`), clamped to the current monitor via `MonitorFromPoint` + `GetMonitorInfoW`, always returning cleanly to the original cursor position with `±35%` interval jitter.
 - **Global hotkey** — Pause or resume from anywhere using `Ctrl + Alt + M`, `Ctrl + Shift + M`, `Ctrl + Alt + P`, or `Ctrl + Shift + Space` (persists your choice; falls back cleanly to `No hotkey` if all presets are occupied).
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
 - **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
@@ -34,7 +34,7 @@ pythonw app.py --minimized
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --add-data "assets/logo.png;assets" --name InfMouse app.py
+pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --name InfMouse app.py
 ```
 
 The executable is created at `dist\InfMouse.exe`. On first launch, `InfMouse.exe` registers itself in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
@@ -43,10 +43,12 @@ The executable is created at `dist\InfMouse.exe`. On first launch, `InfMouse.exe
 
 | Control | Action / Range | Default |
 | --- | --- | --- |
-| **Mouse orb** | Click to toggle `Watching` / `Sleeping` (paused) | `Watching` |
-| **Keep Still / Gentle Move** | Switch between zero-move pings and Bezier glides | `Keep Still` |
-| **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating | `15 s` |
+| **Infinity orb** | Toggle `Watching`/`Sleeping` (`Auto`) or `Start`/`Stop` (`Manual`) | `Watching` |
+| **Keep Still / Gentle Move** | Switch between zero-move pings and circular glides (`Auto` only) | `Keep Still` |
+| **Auto / Manual** | Idle-triggered auto wake vs. explicit manual start/stop | `Auto` |
+| **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating (`Auto` mode) | `15 s` |
 | **Interval** (`Tune`) | `2–300 s` base cadence (`±35%` jitter) | `8 s` |
+| **Circle radius** (`Tune`) | `8–150 px` loop radius (`Gentle Move` mode) | `28 px` |
 | **Hotkey chip** (bottom-left) | Cycle `HOTKEY_PRESETS` (or retry if `No hotkey`) | `Ctrl + Alt + M` |
 | **Start with Windows** (`Tune` / Tray) | Register/remove `HKCU\...\Run` entry (`--minimized`) | `On` for `.exe` |
 | **Tray / Close button** | Minimize to system tray (`Quit` exits completely) | — |
@@ -66,7 +68,7 @@ Settings are saved automatically via `QSettings("InfMouse", "InfMouse")` (Window
 ```
 
 - While `Watching`, the outer ring fills toward your configured `Idle wait`.
-- While `Active`, `SetThreadExecutionState` keeps the system and display awake and InfMouse sends either a zero-displacement mouse ping (`Keep Still`) or a short Bezier glide (`Gentle Move`) every jittered interval.
+- While `Active`, `SetThreadExecutionState` keeps the system and display awake and InfMouse sends either a zero-displacement mouse ping (`Keep Still`) or a circular glide back to the starting point (`Gentle Move`) every jittered interval.
 - The moment you touch the mouse or keyboard, `IdleStateTracker` drops back to `Watching`.
 
 ## Code Snippets
@@ -101,19 +103,18 @@ assert not tracker.evaluate(
 assert tracker.state == MoverState.WATCHING
 ```
 
-### Generate a monitor-clamped Bezier cursor path (`motion.py` + `win_input.py`)
+### Generate a monitor-clamped circular cursor path (`motion.py` + `win_input.py`)
 
 ```python
 import random
-from motion import generate_natural_path, pick_natural_target
+from motion import generate_circle_path
 from win_input import get_cursor_pos, get_monitor_bounds_at
 
 rng = random.Random(7)
 pos = get_cursor_pos()
 bounds = get_monitor_bounds_at(*pos)  # (left, top, right, bottom) of current monitor
-target = pick_natural_target(current=pos, anchor=pos, bounds=bounds, max_drift=45, margin=24, rng=rng)
-path = generate_natural_path(pos, target, steps=18, rng=rng)
-print(f"Start: {pos} -> Target: {target} ({len(path)} steps)")
+path = generate_circle_path(pos, radius=28, bounds=bounds, steps=28, rng=rng)
+print(f"Start & End: {pos} -> {path[-1]} ({len(path)} steps)")
 ```
 
 ### Query Windows idle time & send a zero-move ping (`win_input.py`)

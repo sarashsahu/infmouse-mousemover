@@ -12,7 +12,13 @@ import unittest
 from unittest import mock
 import winreg
 
-from motion import IdleStateTracker, MoverState, generate_natural_path, pick_natural_target
+from motion import (
+    IdleStateTracker,
+    MoverState,
+    generate_circle_path,
+    generate_natural_path,
+    pick_natural_target,
+)
 import win_input
 
 
@@ -24,6 +30,22 @@ class MotionAndStateTests(unittest.TestCase):
         self.assertEqual(path[-1], (140, 125))
         for prev, curr in zip(path, path[1:]):
             self.assertNotEqual(prev, curr)
+
+    def test_generate_circle_path_returns_to_origin_and_respects_bounds(self) -> None:
+        rng = random.Random(11)
+        bounds = (0, 0, 1919, 1079)
+        for origin in ((500, 500), (15, 15)):
+            path = generate_circle_path(origin, radius=30, bounds=bounds, margin=8, steps=28, rng=rng)
+            self.assertGreater(len(path), 12)
+            self.assertEqual(path[-1], origin)
+            max_dist = max(math.hypot(px - origin[0], py - origin[1]) for px, py in path)
+            self.assertGreater(max_dist, 40.0)
+            self.assertLessEqual(max_dist, 62.0)
+            for px, py in path[:-1]:
+                self.assertGreaterEqual(px, bounds[0] + 8)
+                self.assertLessEqual(px, bounds[2] - 8)
+                self.assertGreaterEqual(py, bounds[1] + 8)
+                self.assertLessEqual(py, bounds[3] - 8)
 
     def test_pick_natural_target_respects_bounds_and_drift(self) -> None:
         rng = random.Random(7)
@@ -76,6 +98,25 @@ class MotionAndStateTests(unittest.TestCase):
         self.assertFalse(tracker.evaluate(2000, idle_ms=60000, input_tick=150, cursor_pos=(340, 310), idle_threshold_s=15))
         self.assertEqual(tracker.toggle_pause(), MoverState.WATCHING)
 
+    def test_manual_mode_trigger_and_persistence(self) -> None:
+        tracker = IdleStateTracker()
+        self.assertEqual(tracker.set_manual_mode(True), MoverState.PAUSED)
+        # Never auto-activates on high idle time in manual mode.
+        self.assertFalse(tracker.evaluate(1000, idle_ms=90_000, input_tick=100, cursor_pos=(100, 100), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.PAUSED)
+
+        # Manual toggle starts ACTIVE immediately and stays ACTIVE despite user input.
+        self.assertEqual(tracker.toggle_pause(now_ms=2000, cursor_pos=(100, 100), input_tick=100), MoverState.ACTIVE)
+        self.assertTrue(tracker.evaluate(2000, idle_ms=0, input_tick=100, cursor_pos=(100, 100), idle_threshold_s=15))
+        tracker.note_self_move_finished(2200, (100, 100), 105, 8, random.Random(3))
+        self.assertFalse(tracker.evaluate(2500, idle_ms=0, input_tick=199, cursor_pos=(250, 260), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.ACTIVE)
+        self.assertEqual(tracker.anchor, (250, 260))
+
+        # Manual toggle stops back to PAUSED; switching back to Auto returns to WATCHING.
+        self.assertEqual(tracker.toggle_pause(now_ms=2600, cursor_pos=(250, 260), input_tick=199), MoverState.PAUSED)
+        self.assertEqual(tracker.set_manual_mode(False), MoverState.WATCHING)
+
 
 class WinInputSanityTests(unittest.TestCase):
     def test_win32_structs_and_readonly_queries(self) -> None:
@@ -121,6 +162,7 @@ class WindowUiTests(unittest.TestCase):
             try:
                 self.assertTrue(window._is_still_mode())
                 self.assertFalse(window.windowIcon().isNull())
+                watching_key = window.windowIcon().pixmap(64, 64).cacheKey()
                 self.assertTrue(window._tune_card.isHidden())
                 window._tune_btn.click()
                 self.assertFalse(window._tune_card.isHidden())
@@ -134,6 +176,8 @@ class WindowUiTests(unittest.TestCase):
                 window._tracker.state = MoverState.ACTIVE
                 window._tracker.moves_done = 2
                 window._refresh_ui(idle_ms=0)
+                active_key = window.windowIcon().pixmap(64, 64).cacheKey()
+                self.assertNotEqual(watching_key, active_key)
                 self.assertEqual(window._hero_title.text(), "Keeping PC awake")
                 self.assertIn("2 pings", window._hero_sub.text())
                 self.assertFalse(window._step_timer.isActive())
@@ -157,9 +201,13 @@ class WindowUiTests(unittest.TestCase):
             settings_path = os.path.join(tmpdir, "infmouse.ini")
             _, win1 = self._make_window(settings_path)
             try:
+                self.assertTrue(win1._is_still_mode())
+                self.assertFalse(win1._radius_spin.isEnabled())
                 win1._move_btn.click()
+                self.assertTrue(win1._radius_spin.isEnabled())
                 win1._idle_spin.setValue(25)
                 win1._interval_spin.setValue(12)
+                win1._radius_spin.setValue(42)
 
                 win1.show()
                 ev = QCloseEvent()
@@ -174,6 +222,7 @@ class WindowUiTests(unittest.TestCase):
                 self.assertFalse(win2._is_still_mode())
                 self.assertEqual(win2._idle_spin.value(), 25)
                 self.assertEqual(win2._interval_spin.value(), 12)
+                self.assertEqual(win2._radius_spin.value(), 42)
             finally:
                 win2.quit_app()
 
@@ -270,6 +319,47 @@ class WindowUiTests(unittest.TestCase):
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
             except FileNotFoundError:
                 pass
+
+    def test_manual_trigger_ui_and_settings_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            infmouse_app, win1 = self._make_window(settings_path)
+            try:
+                self.assertFalse(win1._tracker.manual_mode)
+                self.assertTrue(win1._idle_spin.isEnabled())
+                win1._move_btn.click()
+                self.assertFalse(win1._is_still_mode())
+
+                win1._manual_btn.click()
+                self.assertTrue(win1._tracker.manual_mode)
+                self.assertTrue(win1._is_still_mode())
+                self.assertFalse(win1._move_btn.isEnabled())
+                self.assertFalse(win1._radius_spin.isEnabled())
+                self.assertFalse(win1._idle_spin.isEnabled())
+                self.assertEqual(win1._hero_title.text(), "Manual standby")
+                self.assertTrue(win1._tray_manual_action.isChecked())
+
+                # Clicking the orb in Manual mode starts keep-awake immediately.
+                with mock.patch.object(infmouse_app, "get_idle_info", return_value=(0, 100)), \
+                     mock.patch.object(infmouse_app, "get_cursor_pos", return_value=(400, 400)), \
+                     mock.patch.object(infmouse_app, "send_zero_move", return_value=True):
+                    win1._hero_btn.click()
+                self.assertEqual(win1._tracker.state, MoverState.ACTIVE)
+                self.assertEqual(win1._tracker.moves_done, 1)
+
+                # Clicking again stops back to Manual standby.
+                win1._hero_btn.click()
+                self.assertEqual(win1._tracker.state, MoverState.PAUSED)
+                self.assertEqual(win1._hero_title.text(), "Manual standby")
+            finally:
+                win1.quit_app()
+
+            _, win2 = self._make_window(settings_path)
+            try:
+                self.assertTrue(win2._tracker.manual_mode)
+                self.assertEqual(win2._hero_title.text(), "Manual standby")
+            finally:
+                win2.quit_app()
 
 
 if __name__ == "__main__":

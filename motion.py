@@ -106,6 +106,59 @@ def generate_natural_path(
     return points
 
 
+def generate_circle_path(
+    start: tuple[int, int],
+    radius: int = 28,
+    bounds: tuple[int, int, int, int] | None = None,
+    margin: int = 8,
+    steps: int = 28,
+    rng: random.Random | None = None,
+) -> list[tuple[int, int]]:
+    """Generate a smooth ease-in-out circular path starting and ending at start."""
+    r = rng or random
+    rad = max(4, int(radius))
+    steps = max(8, int(steps))
+    base_angle = r.uniform(0.0, math.tau)
+    direction = r.choice((-1.0, 1.0))
+
+    angle = base_angle
+    if bounds is not None:
+        left, top, right, bottom = bounds
+        min_x = min(right, left + margin)
+        max_x = max(min_x, right - margin)
+        min_y = min(bottom, top + margin)
+        max_y = max(min_y, bottom - margin)
+        for k in range(12):
+            cand = base_angle + (k / 12.0) * math.tau
+            cx = start[0] + math.cos(cand) * rad
+            cy = start[1] + math.sin(cand) * rad
+            if (min_x + rad <= cx <= max_x - rad) and (min_y + rad <= cy <= max_y - rad):
+                angle = cand
+                break
+        else:
+            mid_x = (left + right) / 2.0
+            mid_y = (top + bottom) / 2.0
+            angle = math.atan2(mid_y - start[1], mid_x - start[0])
+
+    cx = start[0] + math.cos(angle) * rad
+    cy = start[1] + math.sin(angle) * rad
+    start_angle = angle + math.pi
+
+    points: list[tuple[int, int]] = []
+    for i in range(1, steps + 1):
+        u = i / steps
+        t = u * u * (3.0 - 2.0 * u)  # Smoothstep easing
+        theta = start_angle + direction * t * math.tau
+        pt = (round(cx + math.cos(theta) * rad), round(cy + math.sin(theta) * rad))
+        if bounds is not None and i < steps:
+            pt = _clamp_point(pt, bounds, margin)
+        if not points or pt != points[-1]:
+            points.append(pt)
+    if not points or points[-1] != start:
+        points.append(start)
+    return points
+
+
 def next_interval_ms(base_interval_s: float, rng: random.Random | None = None) -> int:
     """Return a jittered delay in ms around base_interval_s to avoid robotic timing."""
     r = rng or random
@@ -124,8 +177,39 @@ class IdleStateTracker:
     last_self_move_end_ms: int = -10_000
     next_move_at_ms: int = 0
     moves_done: int = 0
+    manual_mode: bool = False
 
-    def toggle_pause(self) -> MoverState:
+    def _activate(self, now_ms: int, cursor_pos: tuple[int, int], input_tick: int) -> None:
+        self.state = MoverState.ACTIVE
+        self.anchor = cursor_pos
+        self.last_known_pos = cursor_pos
+        self.last_self_input_tick = input_tick
+        self.next_move_at_ms = now_ms
+
+    def set_manual_mode(self, manual: bool) -> MoverState:
+        self.manual_mode = manual
+        if manual and self.state == MoverState.WATCHING:
+            self.state = MoverState.PAUSED
+            self.anchor = None
+        elif not manual and self.state == MoverState.PAUSED:
+            self.state = MoverState.WATCHING
+            self.anchor = None
+        return self.state
+
+    def toggle_pause(
+        self,
+        now_ms: int = 0,
+        cursor_pos: tuple[int, int] = (0, 0),
+        input_tick: int = 0,
+    ) -> MoverState:
+        if self.manual_mode:
+            if self.state == MoverState.ACTIVE:
+                self.state = MoverState.PAUSED
+                self.anchor = None
+            else:
+                self._activate(now_ms, cursor_pos, input_tick)
+            return self.state
+
         if self.state == MoverState.PAUSED:
             self.state = MoverState.WATCHING
             self.anchor = None
@@ -150,7 +234,7 @@ class IdleStateTracker:
 
     def cancel_active_to_watching(self) -> None:
         if self.state == MoverState.ACTIVE:
-            self.state = MoverState.WATCHING
+            self.state = MoverState.PAUSED if self.manual_mode else MoverState.WATCHING
             self.anchor = None
 
     def evaluate(
@@ -165,15 +249,25 @@ class IdleStateTracker:
         if self.state == MoverState.PAUSED:
             return False
 
+        if self.manual_mode:
+            if self.state != MoverState.ACTIVE:
+                self.state = MoverState.PAUSED
+                self.anchor = None
+                return False
+            if (
+                abs(cursor_pos[0] - self.last_known_pos[0]) > 3
+                or abs(cursor_pos[1] - self.last_known_pos[1]) > 3
+            ):
+                self.anchor = cursor_pos
+                self.last_known_pos = cursor_pos
+            self.last_self_input_tick = input_tick
+            return now_ms >= self.next_move_at_ms
+
         threshold_ms = max(0, round(idle_threshold_s * 1000))
 
         if self.state == MoverState.WATCHING:
             if idle_ms >= threshold_ms:
-                self.state = MoverState.ACTIVE
-                self.anchor = cursor_pos
-                self.last_known_pos = cursor_pos
-                self.last_self_input_tick = input_tick
-                self.next_move_at_ms = now_ms
+                self._activate(now_ms, cursor_pos, input_tick)
                 return True
             return False
 
