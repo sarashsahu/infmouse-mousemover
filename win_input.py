@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import os
+import sys
+import winreg
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -28,6 +31,9 @@ MOD_NOREPEAT = 0x4000
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
 ES_DISPLAY_REQUIRED = 0x00000002
+
+RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_VALUE_NAME = "InfMouse"
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -215,3 +221,46 @@ def set_keep_awake(enabled: bool) -> bool:
     """Prevent Windows system sleep and display off while enabled."""
     flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED if enabled else 0)
     return kernel32.SetThreadExecutionState(flags) != 0
+
+
+def get_startup_command(app_script: str | None = None) -> str:
+    """Build the command registered under HKCU Run for launching InfMouse minimized."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --minimized'
+    exe_dir = os.path.dirname(sys.executable)
+    pythonw = os.path.join(exe_dir, "pythonw.exe")
+    runner = pythonw if os.path.isfile(pythonw) else sys.executable
+    script_path = os.path.abspath(app_script or sys.argv[0])
+    return f'"{runner}" "{script_path}" --minimized'
+
+
+def is_autostart_enabled(value_name: str = STARTUP_VALUE_NAME, subkey: str = RUN_KEY_PATH) -> bool:
+    """Return True if the Windows Run entry for InfMouse exists."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, value_name)
+            return bool(val)
+    except OSError:
+        return False
+
+
+def set_autostart_enabled(
+    enabled: bool,
+    command: str | None = None,
+    value_name: str = STARTUP_VALUE_NAME,
+    subkey: str = RUN_KEY_PATH,
+) -> bool:
+    """Add or remove the per-user Windows startup entry."""
+    try:
+        if enabled:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, value_name, 0, winreg.REG_SZ, command or get_startup_command())
+        else:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, value_name)
+            except FileNotFoundError:
+                pass
+        return True
+    except OSError:
+        return False

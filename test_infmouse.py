@@ -6,9 +6,11 @@ import ctypes
 import math
 import os
 import random
+import sys
 import tempfile
 import unittest
 from unittest import mock
+import winreg
 
 from motion import IdleStateTracker, MoverState, generate_natural_path, pick_natural_target
 import win_input
@@ -104,12 +106,13 @@ class WindowUiTests(unittest.TestCase):
         cls._qt_app = QApplication.instance() or QApplication([])
         cls._qt_app.setStyle("Fusion")
 
-    def _make_window(self, settings_path: str):
+    def _make_window(self, settings_path: str, startup_subkey: str | None = None):
         from PyQt6.QtCore import QSettings
         import app as infmouse_app
 
         settings = QSettings(settings_path, QSettings.Format.IniFormat)
-        return infmouse_app, infmouse_app.InfMouseWindow(settings=settings)
+        subkey = startup_subkey or f"Software\\InfMouseTest_{os.getpid()}"
+        return infmouse_app, infmouse_app.InfMouseWindow(settings=settings, startup_subkey=subkey)
 
     def test_window_widgets_and_state_rendering(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -117,6 +120,7 @@ class WindowUiTests(unittest.TestCase):
             _, window = self._make_window(settings_path)
             try:
                 self.assertTrue(window._is_still_mode())
+                self.assertFalse(window.windowIcon().isNull())
                 self.assertTrue(window._tune_card.isHidden())
                 window._tune_btn.click()
                 self.assertFalse(window._tune_card.isHidden())
@@ -231,6 +235,41 @@ class WindowUiTests(unittest.TestCase):
         finally:
             if server is not None:
                 server.close()
+
+    def test_autostart_registry_toggle_and_frozen_first_run(self) -> None:
+        subkey = f"Software\\InfMouseTest_{os.getpid()}"
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                settings_path = os.path.join(tmpdir, "infmouse.ini")
+                _, win = self._make_window(settings_path, startup_subkey=subkey)
+                try:
+                    self.assertFalse(win._startup_chk.isChecked())
+                    self.assertFalse(win._tray_autostart_action.isChecked())
+
+                    win._startup_chk.click()
+                    self.assertTrue(win_input.is_autostart_enabled(subkey=subkey))
+                    self.assertTrue(win._tray_autostart_action.isChecked())
+
+                    win._tray_autostart_action.trigger()
+                    self.assertFalse(win_input.is_autostart_enabled(subkey=subkey))
+                    self.assertFalse(win._startup_chk.isChecked())
+                finally:
+                    win.quit_app()
+
+                # Frozen (.exe) first run auto-enables startup once.
+                frozen_settings = os.path.join(tmpdir, "frozen.ini")
+                with mock.patch.object(sys, "frozen", True, create=True):
+                    _, frozen_win = self._make_window(frozen_settings, startup_subkey=subkey)
+                    try:
+                        self.assertTrue(win_input.is_autostart_enabled(subkey=subkey))
+                        self.assertTrue(frozen_win._startup_chk.isChecked())
+                    finally:
+                        frozen_win.quit_app()
+        finally:
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
+            except FileNotFoundError:
+                pass
 
 
 if __name__ == "__main__":

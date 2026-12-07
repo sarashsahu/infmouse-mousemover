@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 import ctypes.wintypes as wintypes
 import math
+import os
 import random
 import sys
 import time
@@ -23,6 +24,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -39,13 +41,17 @@ from win_input import (
     MOD_ALT,
     MOD_CONTROL,
     MOD_SHIFT,
+    RUN_KEY_PATH,
     WM_HOTKEY,
     get_cursor_pos,
     get_idle_info,
     get_monitor_bounds_at,
+    get_startup_command,
+    is_autostart_enabled,
     move_mouse_to,
     register_hotkey,
     send_zero_move,
+    set_autostart_enabled,
     set_keep_awake,
     unregister_hotkey,
 )
@@ -71,11 +77,6 @@ QWidget#rootWindow {
     color: #f8fafc;
     font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
     font-size: 13px;
-}
-QLabel#brandLabel {
-    color: #f8fafc;
-    font-size: 15px;
-    font-weight: 600;
 }
 QLabel#heroTitle {
     color: #f8fafc;
@@ -213,6 +214,22 @@ QMenu::separator {
     background-color: #282c3a;
     margin: 4px 6px;
 }
+QCheckBox#tuneCheck {
+    color: #cbd5e1;
+    font-size: 12px;
+    spacing: 8px;
+}
+QCheckBox#tuneCheck::indicator {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid #3a4054;
+    background-color: #232734;
+}
+QCheckBox#tuneCheck::indicator:checked {
+    border-color: #34d399;
+    background-color: #34d399;
+}
 """
 
 
@@ -228,6 +245,51 @@ def apply_dark_palette(app: QApplication | None) -> None:
     palette.setColor(QPalette.ColorRole.ButtonText, QColor("#f8fafc"))
     palette.setColor(QPalette.ColorRole.Text, QColor("#f8fafc"))
     app.setPalette(palette)
+
+
+def _resource_path(rel_path: str) -> str:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel_path)
+
+
+def load_brand_pixmap(logical_size: int = 24, dpr: float = 1.0) -> QPixmap:
+    """Load the bundled InfMouse logo scaled crisply for the given device pixel ratio."""
+    src = QPixmap(_resource_path(os.path.join("assets", "logo.png")))
+    if src.isNull():
+        return QPixmap()
+    px = max(1, round(logical_size * max(1.0, dpr)))
+    scaled = src.scaled(
+        px,
+        px,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    scaled.setDevicePixelRatio(max(1.0, dpr))
+    return scaled
+
+
+def _lemniscate_strand(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    t_start: float,
+    t_end: float,
+    steps: int = 120,
+) -> QPainterPath:
+    """Build a smooth parametric figure-8 strand for the infinity emblem."""
+    path = QPainterPath()
+    for i in range(steps + 1):
+        t = t_start + (t_end - t_start) * (i / steps)
+        denom = 1.0 + math.sin(t) ** 2
+        x = cx + rx * math.cos(t) / denom * 1.12
+        y = cy + ry * math.sin(t) * math.cos(t) / denom * 1.95
+        pt = QPointF(x, y)
+        if i == 0:
+            path.moveTo(pt)
+        else:
+            path.lineTo(pt)
+    return path
 
 
 def make_tray_icon(state: MoverState) -> QIcon:
@@ -421,78 +483,65 @@ class MouseHeroButton(QPushButton):
                 painter.setPen(QPen(c, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(pts[i], pts[i + 1])
 
-        self._draw_mouse_character(painter, cx, cy - self._bounce * 3.0, accent)
+        self._draw_infinity_emblem(painter, cx, cy - self._bounce * 3.0, accent, fill)
         painter.end()
 
-    def _draw_mouse_character(self, painter: QPainter, cx: float, cy: float, accent: QColor) -> None:
-        fur = QColor("#cbd5e1") if self._state != MoverState.PAUSED else QColor("#64748b")
-        inner_ear = QColor("#fb7185") if self._state != MoverState.PAUSED else QColor("#475569")
-        eye_color = QColor("#0f172a")
+    def _draw_infinity_emblem(
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        accent: QColor,
+        disc_fill: QColor,
+    ) -> None:
+        ribbon = QColor("#f1f5f9") if self._state != MoverState.PAUSED else QColor("#64748b")
+        chevron_color = accent if self._state != MoverState.PAUSED else QColor("#475569")
 
-        # Left & right round mouse ears.
-        for side in (-1, 1):
-            ex, ey = cx + side * 16, cy - 13
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fur)
-            painter.drawEllipse(QPointF(ex, ey), 9.5, 9.5)
-            painter.setBrush(inner_ear)
-            painter.drawEllipse(QPointF(ex, ey), 5.0, 5.0)
+        cy_inf = cy + 7.5
+        rx, ry, sw = 26.0, 14.5, 5.6
 
-        # Cute rounded mouse head.
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fur)
-        painter.drawEllipse(QPointF(cx, cy + 4), 21, 18)
+        full = _lemniscate_strand(cx, cy_inf, rx, ry, 0.0, math.tau, steps=160)
+        full.closeSubpath()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(ribbon, sw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(full)
 
-        if self._state == MoverState.PAUSED:
-            # Sleepy closed eyes.
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(eye_color, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            for side in (-1, 1):
-                arc = QRectF(cx + side * 8 - 4, cy - 1, 8, 5)
-                painter.drawArc(arc, 180 * 16, 180 * 16)
-            # Small floating "z".
-            painter.setPen(QColor("#94a3b8"))
-            font = painter.font()
-            font.setPointSize(9)
-            font.setBold(True)
-            painter.setFont(font)
-            painter.drawText(QPointF(cx + 22, cy - 16), "z")
-        elif self._state == MoverState.ACTIVE:
-            # Happy perked arc eyes (^ ^).
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(eye_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            for side in (-1, 1):
-                arc = QRectF(cx + side * 8 - 3.5, cy - 2, 7, 5)
-                painter.drawArc(arc, 0, 180 * 16)
-        else:
-            # Alert round eyes looking slightly toward the idle progress arc.
-            look_x = math.sin(self._idle_ratio * math.tau) * 1.1
-            look_y = -math.cos(self._idle_ratio * math.tau) * 1.1
-            painter.setBrush(eye_color)
-            for side in (-1, 1):
-                painter.drawEllipse(QPointF(cx + side * 7.5 + look_x, cy + 1 + look_y), 2.7, 2.7)
+        # Clean woven over-under pass at the center crossing.
+        mask_arc = _lemniscate_strand(cx, cy_inf, rx, ry, math.pi * 0.36, math.pi * 0.64, steps=32)
+        over_arc = _lemniscate_strand(cx, cy_inf, rx, ry, math.pi * 0.28, math.pi * 0.72, steps=40)
+        painter.setPen(QPen(disc_fill, sw * 1.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        painter.drawPath(mask_arc)
+        painter.setPen(QPen(ribbon, sw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPath(over_arc)
 
-        # Little pink nose + whiskers.
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(accent if self._state == MoverState.ACTIVE else inner_ear)
-        painter.drawEllipse(QPointF(cx, cy + 9.5), 3.3, 2.5)
-
-        painter.setPen(QPen(QColor("#94a3b8"), 1.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        for side in (-1, 1):
-            painter.drawLine(QPointF(cx + side * 11, cy + 8), QPointF(cx + side * 19, cy + 6.5))
-            painter.drawLine(QPointF(cx + side * 11, cy + 11), QPointF(cx + side * 19, cy + 12))
+        # Crisp pointer chevron above the crossing.
+        tip_y = cy - 23.0
+        arrow = QPainterPath()
+        arrow.moveTo(cx, tip_y)
+        arrow.lineTo(cx - 9.0, tip_y + 15.0)
+        arrow.lineTo(cx, tip_y + 11.4)
+        arrow.lineTo(cx + 9.0, tip_y + 15.0)
+        arrow.closeSubpath()
+        painter.setPen(QPen(chevron_color, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(chevron_color)
+        painter.drawPath(arrow)
 
 
 class InfMouseWindow(QWidget):
     """Playful, low-clutter keep-awake window backed by a system tray icon."""
 
-    def __init__(self, settings: QSettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: QSettings | None = None,
+        startup_subkey: str = RUN_KEY_PATH,
+    ) -> None:
         super().__init__()
         self.setObjectName("rootWindow")
         self.setWindowTitle("InfMouse")
         self.setFixedWidth(316)
 
         self._settings = settings if settings is not None else QSettings("InfMouse", "InfMouse")
+        self._startup_subkey = startup_subkey
         self._rng = random.Random()
         self._tracker = IdleStateTracker()
         self._quitting = False
@@ -507,10 +556,14 @@ class InfMouseWindow(QWidget):
         self._hotkey_registered = False
 
         self._build_ui()
+        brand_px = load_brand_pixmap(64, 1.0)
+        if not brand_px.isNull():
+            self.setWindowIcon(QIcon(brand_px))
         self._load_settings()
         self._idle_spin.valueChanged.connect(self._save_settings)
         self._interval_spin.valueChanged.connect(self._save_settings)
         self._build_tray()
+        self._init_autostart()
         self._setup_timers()
 
         self._hwnd = int(self.winId())
@@ -528,9 +581,6 @@ class InfMouseWindow(QWidget):
         # Quiet top bar
         top_bar = QHBoxLayout()
         top_bar.setSpacing(6)
-        brand = QLabel("InfMouse")
-        brand.setObjectName("brandLabel")
-        top_bar.addWidget(brand)
         top_bar.addStretch(1)
 
         hide_btn = QPushButton("Tray")
@@ -561,7 +611,7 @@ class InfMouseWindow(QWidget):
         self._hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hero_box.addWidget(self._hero_title)
 
-        self._hero_sub = QLabel("Tap mouse to pause")
+        self._hero_sub = QLabel("Tap orb to pause")
         self._hero_sub.setObjectName("heroSub")
         self._hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hero_box.addWidget(self._hero_sub)
@@ -591,8 +641,11 @@ class InfMouseWindow(QWidget):
         # Optional collapsible timing drawer (hidden by default to stay uncluttered)
         self._tune_card = QFrame()
         self._tune_card.setObjectName("tuneCard")
-        tune_layout = QHBoxLayout(self._tune_card)
-        tune_layout.setContentsMargins(10, 10, 10, 10)
+        tune_root = QVBoxLayout(self._tune_card)
+        tune_root.setContentsMargins(10, 10, 10, 10)
+        tune_root.setSpacing(10)
+
+        tune_layout = QHBoxLayout()
         tune_layout.setSpacing(10)
 
         col_wait = QVBoxLayout()
@@ -613,6 +666,14 @@ class InfMouseWindow(QWidget):
 
         tune_layout.addLayout(col_wait, 1)
         tune_layout.addLayout(col_int, 1)
+        tune_root.addLayout(tune_layout)
+
+        self._startup_chk = QCheckBox("Start with Windows")
+        self._startup_chk.setObjectName("tuneCheck")
+        self._startup_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._startup_chk.clicked.connect(self._set_autostart)
+        tune_root.addWidget(self._startup_chk)
+
         self._tune_card.hide()
         root.addWidget(self._tune_card)
 
@@ -653,6 +714,11 @@ class InfMouseWindow(QWidget):
         show_action.triggered.connect(self._show_window)
         menu.addAction(show_action)
 
+        self._tray_autostart_action = QAction("Start with Windows", self)
+        self._tray_autostart_action.setCheckable(True)
+        self._tray_autostart_action.triggered.connect(self._set_autostart)
+        menu.addAction(self._tray_autostart_action)
+
         menu.addSeparator()
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self.quit_app)
@@ -685,6 +751,30 @@ class InfMouseWindow(QWidget):
         self._settings.setValue("idle_wait", self._idle_spin.value())
         self._settings.setValue("interval", self._interval_spin.value())
         self._settings.setValue("hotkey_idx", self._hotkey_idx)
+
+    def _init_autostart(self) -> None:
+        cmd = get_startup_command(__file__)
+        if getattr(sys, "frozen", False):
+            if not self._settings.contains("autostart_initialized"):
+                set_autostart_enabled(True, command=cmd, subkey=self._startup_subkey)
+                self._settings.setValue("autostart_initialized", True)
+            elif is_autostart_enabled(subkey=self._startup_subkey):
+                set_autostart_enabled(True, command=cmd, subkey=self._startup_subkey)
+        self._sync_autostart_ui()
+
+    def _sync_autostart_ui(self) -> None:
+        enabled = is_autostart_enabled(subkey=self._startup_subkey)
+        self._startup_chk.setChecked(enabled)
+        self._tray_autostart_action.setChecked(enabled)
+
+    def _set_autostart(self, enabled: bool) -> None:
+        set_autostart_enabled(
+            enabled,
+            command=get_startup_command(__file__),
+            subkey=self._startup_subkey,
+        )
+        self._settings.setValue("autostart_initialized", True)
+        self._sync_autostart_ui()
 
     def _current_hotkey_label(self) -> str:
         return HOTKEY_PRESETS[self._hotkey_idx][0] if self._hotkey_registered else "No hotkey"
@@ -879,12 +969,12 @@ class InfMouseWindow(QWidget):
             idle_ratio = min(1.0, idle_ms / max(1, wait_s * 1000))
             rem_wait = max(0, wait_s - idle_ms // 1000)
             self._hero_title.setText("Watching for idle")
-            self._hero_sub.setText(f"Starts in {rem_wait}s · tap mouse to pause")
+            self._hero_sub.setText(f"Starts in {rem_wait}s · tap orb to pause")
             tray_state = "Watching"
         else:
             idle_ratio = 0.0
             self._hero_title.setText("Sleeping")
-            self._hero_sub.setText("Tap mouse or press hotkey to wake")
+            self._hero_sub.setText("Tap orb or press hotkey to wake")
             tray_state = "Paused"
 
         self._hero_btn.set_status(state, idle_ratio, self._still_mode)
@@ -912,7 +1002,8 @@ class InfMouseWindow(QWidget):
         if state != self._last_icon_state:
             icon = make_tray_icon(state)
             self._tray.setIcon(icon)
-            self.setWindowIcon(icon)
+            if self.windowIcon().isNull():
+                self.setWindowIcon(icon)
             self._last_icon_state = state
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
@@ -975,17 +1066,20 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setQuitOnLastWindowClosed(False)
 
-    window = InfMouseWindow()
-    server = _acquire_single_instance(window._show_window)
+    holder: list[InfMouseWindow] = []
+    server = _acquire_single_instance(lambda: holder[0]._show_window() if holder else None)
     if server is None:
-        window.quit_app()
         return 0
+
+    window = InfMouseWindow()
+    holder.append(window)
 
     hotkey_filter = GlobalHotkeyFilter(window.toggle_pause)
     app.installNativeEventFilter(hotkey_filter)
     app.aboutToQuit.connect(lambda: (server.close(), window.quit_app()))
 
-    window.show()
+    if "--minimized" not in sys.argv[1:] and "--tray" not in sys.argv[1:]:
+        window.show()
     return app.exec()
 
 

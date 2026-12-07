@@ -1,3 +1,5 @@
+<img src="assets/logo.png" width="76" alt="InfMouse logo" />
+
 # InfMouse
 
 A lightweight Windows desktop and system-tray utility that keeps your session awake only when you step away.
@@ -9,7 +11,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 - **Gentle Move mode** — Optional smoothstep ease-in-out cubic Bezier glides (`14–24` steps at `16 ms` intervals) anchored within `45 px` of where you left the pointer, clamped to the current monitor via `MonitorFromPoint` + `GetMonitorInfoW`, with `±35%` interval jitter.
 - **Global hotkey** — Pause or resume from anywhere using `Ctrl + Alt + M`, `Ctrl + Shift + M`, `Ctrl + Alt + P`, or `Ctrl + Shift + Space` (persists your choice; falls back cleanly to `No hotkey` if all presets are occupied).
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
-- **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, and raises the existing window if launched a second time.
+- **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
 
 ## Quick Start
 
@@ -22,11 +24,20 @@ pip install -r requirements.txt
 python app.py
 ```
 
-To launch without a console window:
+To launch minimized to the system tray (also used by Windows startup):
 
 ```powershell
-pythonw app.py
+pythonw app.py --minimized
 ```
+
+### Build a standalone `.exe`
+
+```powershell
+pip install pyinstaller
+pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --add-data "assets/logo.png;assets" --name InfMouse app.py
+```
+
+The executable is created at `dist\InfMouse.exe`. On first launch, `InfMouse.exe` registers itself in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 
@@ -37,6 +48,7 @@ pythonw app.py
 | **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating | `15 s` |
 | **Interval** (`Tune`) | `2–300 s` base cadence (`±35%` jitter) | `8 s` |
 | **Hotkey chip** (bottom-left) | Cycle `HOTKEY_PRESETS` (or retry if `No hotkey`) | `Ctrl + Alt + M` |
+| **Start with Windows** (`Tune` / Tray) | Register/remove `HKCU\...\Run` entry (`--minimized`) | `On` for `.exe` |
 | **Tray / Close button** | Minimize to system tray (`Quit` exits completely) | — |
 
 Settings are saved automatically via `QSettings("InfMouse", "InfMouse")` (Windows Registry under `HKCU\Software\InfMouse\InfMouse`).
@@ -124,6 +136,7 @@ set_keep_awake(False)
 - `motion.py` — Cubic Bezier path generator, `pick_natural_target`, and `IdleStateTracker`
 - `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
+- `assets/logo.png` / `InfMouse.ico` — Minimalist app logo and multi-resolution Windows icon
 - `requirements.txt` — Python dependencies (`PyQt6`)
 
 ## Troubleshooting
