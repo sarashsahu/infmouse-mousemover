@@ -1,0 +1,237 @@
+"""Unit and smoke tests for InfMouse motion, idle state, and Win32 bindings."""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import random
+import tempfile
+import unittest
+from unittest import mock
+
+from motion import IdleStateTracker, MoverState, generate_natural_path, pick_natural_target
+import win_input
+
+
+class MotionAndStateTests(unittest.TestCase):
+    def test_generate_natural_path_ends_at_target_and_is_smooth(self) -> None:
+        rng = random.Random(42)
+        path = generate_natural_path((100, 100), (140, 125), steps=16, rng=rng)
+        self.assertGreater(len(path), 4)
+        self.assertEqual(path[-1], (140, 125))
+        for prev, curr in zip(path, path[1:]):
+            self.assertNotEqual(prev, curr)
+
+    def test_pick_natural_target_respects_bounds_and_drift(self) -> None:
+        rng = random.Random(7)
+        bounds = (-1920, 0, 1919, 1079)
+        anchor = (-1915, 5)  # Near top-left edge of a secondary monitor
+        for _ in range(20):
+            target = pick_natural_target(anchor, anchor, bounds, max_drift=45, margin=24, rng=rng)
+            self.assertGreaterEqual(target[0], bounds[0] + 24)
+            self.assertLessEqual(target[0], bounds[2] - 24)
+            self.assertGreaterEqual(target[1], bounds[1] + 24)
+            self.assertLessEqual(target[1], bounds[3] - 24)
+            self.assertLessEqual(math.hypot(target[0] - anchor[0], target[1] - anchor[1]), 90)
+
+    def test_idle_tracker_transitions_and_user_takeover(self) -> None:
+        rng = random.Random(1)
+        tracker = IdleStateTracker()
+
+        # Not idle yet -> stay watching.
+        self.assertFalse(tracker.evaluate(1000, idle_ms=5000, input_tick=100, cursor_pos=(500, 500), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.WATCHING)
+
+        # Idle threshold reached -> active and triggers move.
+        self.assertTrue(tracker.evaluate(2000, idle_ms=15000, input_tick=100, cursor_pos=(500, 500), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.ACTIVE)
+        self.assertEqual(tracker.anchor, (500, 500))
+
+        tracker.note_self_move_finished(now_ms=2300, cursor_pos=(520, 512), input_tick=200, base_interval_s=8, rng=rng)
+        self.assertEqual(tracker.moves_done, 1)
+
+        # Latching tick within 150ms without cursor movement does not cancel active mode.
+        self.assertFalse(tracker.evaluate(2400, idle_ms=50, input_tick=205, cursor_pos=(520, 512), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.ACTIVE)
+
+        # Keyboard input (tick changes after grace window) cancels back to watching.
+        self.assertFalse(tracker.evaluate(2700, idle_ms=10, input_tick=250, cursor_pos=(520, 512), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.WATCHING)
+        self.assertIsNone(tracker.anchor)
+
+    def test_mouse_takeover_and_pause(self) -> None:
+        tracker = IdleStateTracker()
+        tracker.evaluate(1000, idle_ms=15000, input_tick=100, cursor_pos=(300, 300), idle_threshold_s=15)
+        tracker.note_self_move_finished(1300, (315, 310), 150, 8, random.Random(2))
+
+        # User moves mouse > 3px -> cancels active mode immediately.
+        self.assertFalse(tracker.evaluate(1350, idle_ms=0, input_tick=150, cursor_pos=(340, 310), idle_threshold_s=15))
+        self.assertEqual(tracker.state, MoverState.WATCHING)
+
+        # Pause disables activation even at high idle time.
+        self.assertEqual(tracker.toggle_pause(), MoverState.PAUSED)
+        self.assertFalse(tracker.evaluate(2000, idle_ms=60000, input_tick=150, cursor_pos=(340, 310), idle_threshold_s=15))
+        self.assertEqual(tracker.toggle_pause(), MoverState.WATCHING)
+
+
+class WinInputSanityTests(unittest.TestCase):
+    def test_win32_structs_and_readonly_queries(self) -> None:
+        self.assertEqual(ctypes.sizeof(win_input.INPUT), 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28)
+        idle_ms, tick = win_input.get_idle_info()
+        self.assertGreaterEqual(idle_ms, 0)
+        self.assertIsInstance(tick, int)
+
+        x, y = win_input.get_cursor_pos()
+        self.assertIsInstance(x, int)
+        self.assertIsInstance(y, int)
+
+        left, top, right, bottom = win_input.get_virtual_screen_bounds()
+        self.assertLess(left, right)
+        self.assertLess(top, bottom)
+        m_left, m_top, m_right, m_bottom = win_input.get_monitor_bounds_at(x, y)
+        self.assertLess(m_left, m_right)
+        self.assertLess(m_top, m_bottom)
+        self.assertTrue(win_input.set_keep_awake(True))
+        self.assertTrue(win_input.set_keep_awake(False))
+
+
+class WindowUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        cls._qt_app = QApplication.instance() or QApplication([])
+        cls._qt_app.setStyle("Fusion")
+
+    def _make_window(self, settings_path: str):
+        from PyQt6.QtCore import QSettings
+        import app as infmouse_app
+
+        settings = QSettings(settings_path, QSettings.Format.IniFormat)
+        return infmouse_app, infmouse_app.InfMouseWindow(settings=settings)
+
+    def test_window_widgets_and_state_rendering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            _, window = self._make_window(settings_path)
+            try:
+                self.assertTrue(window._is_still_mode())
+                self.assertTrue(window._tune_card.isHidden())
+                window._tune_btn.click()
+                self.assertFalse(window._tune_card.isHidden())
+
+                self.assertEqual(window._idle_spin.value(), 15)
+                window._idle_spin._plus.click()
+                self.assertEqual(window._idle_spin.value(), 16)
+                window._idle_spin._minus.click()
+                self.assertEqual(window._idle_spin.value(), 15)
+
+                window._tracker.state = MoverState.ACTIVE
+                window._tracker.moves_done = 2
+                window._refresh_ui(idle_ms=0)
+                self.assertEqual(window._hero_title.text(), "Keeping PC awake")
+                self.assertIn("2 pings", window._hero_sub.text())
+                self.assertFalse(window._step_timer.isActive())
+
+                window._move_btn.click()
+                self.assertFalse(window._is_still_mode())
+                window._hero_btn.push_offset(20, -15)
+                window._refresh_ui(idle_ms=0)
+                self.assertIn("2 moves", window._hero_sub.text())
+                self.assertFalse(window.grab().isNull())
+
+                window._hero_btn.click()
+                self.assertEqual(window._hero_title.text(), "Sleeping")
+            finally:
+                window.quit_app()
+
+    def test_settings_persistence_and_close_to_tray(self) -> None:
+        from PyQt6.QtGui import QCloseEvent
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            _, win1 = self._make_window(settings_path)
+            try:
+                win1._move_btn.click()
+                win1._idle_spin.setValue(25)
+                win1._interval_spin.setValue(12)
+
+                win1.show()
+                ev = QCloseEvent()
+                win1.closeEvent(ev)
+                self.assertFalse(ev.isAccepted())
+                self.assertFalse(win1.isVisible())
+            finally:
+                win1.quit_app()
+
+            _, win2 = self._make_window(settings_path)
+            try:
+                self.assertFalse(win2._is_still_mode())
+                self.assertEqual(win2._idle_spin.value(), 25)
+                self.assertEqual(win2._interval_spin.value(), 12)
+            finally:
+                win2.quit_app()
+
+    def test_send_input_failure_and_hotkey_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            infmouse_app, window = self._make_window(settings_path)
+            try:
+                with mock.patch.object(infmouse_app, "get_idle_info", return_value=(16_000, 100)), \
+                     mock.patch.object(infmouse_app, "get_cursor_pos", return_value=(500, 500)), \
+                     mock.patch.object(infmouse_app, "send_zero_move", return_value=False):
+                    window._on_poll()
+                self.assertTrue(window._input_blocked)
+                self.assertEqual(window._tracker.moves_done, 0)
+                self.assertIn("OS blocked input", window._hero_sub.text())
+
+                # Recovery on successful ping clears blocked state.
+                window._tracker.next_move_at_ms = 0
+                with mock.patch.object(infmouse_app, "get_idle_info", return_value=(16_000, 100)), \
+                     mock.patch.object(infmouse_app, "get_cursor_pos", return_value=(500, 500)), \
+                     mock.patch.object(infmouse_app, "send_zero_move", return_value=True):
+                    window._on_poll()
+                self.assertFalse(window._input_blocked)
+                self.assertEqual(window._tracker.moves_done, 1)
+
+                # Gentle Move failure aborts glide without leaving ACTIVE state.
+                window._move_btn.click()
+                window._pending_path = [(510, 510), (520, 520)]
+                window._expected_step_pos = (500, 500)
+                with mock.patch.object(infmouse_app, "get_cursor_pos", return_value=(500, 500)), \
+                     mock.patch.object(infmouse_app, "get_idle_info", return_value=(16_000, 100)), \
+                     mock.patch.object(infmouse_app, "move_mouse_to", return_value=False):
+                    window._on_step()
+                self.assertTrue(window._input_blocked)
+                self.assertEqual(window._pending_path, [])
+                self.assertEqual(window._tracker.state, MoverState.ACTIVE)
+
+                # All hotkeys failing reports "No hotkey" instead of a stale preset.
+                with mock.patch.object(infmouse_app, "register_hotkey", return_value=False), \
+                     mock.patch.object(infmouse_app, "unregister_hotkey"):
+                    window._cycle_hotkey()
+                self.assertFalse(window._hotkey_registered)
+                self.assertEqual(window._hotkey_btn.text(), "No hotkey")
+            finally:
+                window.quit_app()
+
+    def test_single_instance_ipc_handoff(self) -> None:
+        import app as infmouse_app
+
+        shown = []
+        pipe_name = f"InfMouseTest_{os.getpid()}"
+        server = infmouse_app._acquire_single_instance(lambda: shown.append(True), server_name=pipe_name)
+        self.assertIsNotNone(server)
+        try:
+            second = infmouse_app._acquire_single_instance(lambda: None, server_name=pipe_name)
+            self.assertIsNone(second)
+            self._qt_app.processEvents()
+            self.assertEqual(shown, [True])
+        finally:
+            if server is not None:
+                server.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,138 @@
+# InfMouse
+
+A lightweight Windows desktop and system-tray utility that keeps your session awake only when you step away.
+
+## Features
+
+- **Smart idle detection** — Polls Windows `GetLastInputInfo` every `250 ms` and yields immediately back to `Watching` whenever you move the mouse (`> 3 px`) or press a key.
+- **Keep Still mode (default)** — Resets the Windows idle timer with zero-displacement `SendInput` (`dx=0, dy=0`) and `SetThreadExecutionState` (`ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`) without moving your cursor.
+- **Gentle Move mode** — Optional smoothstep ease-in-out cubic Bezier glides (`14–24` steps at `16 ms` intervals) anchored within `45 px` of where you left the pointer, clamped to the current monitor via `MonitorFromPoint` + `GetMonitorInfoW`, with `±35%` interval jitter.
+- **Global hotkey** — Pause or resume from anywhere using `Ctrl + Alt + M`, `Ctrl + Shift + M`, `Ctrl + Alt + P`, or `Ctrl + Shift + Space` (persists your choice; falls back cleanly to `No hotkey` if all presets are occupied).
+- **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
+- **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, and raises the existing window if launched a second time.
+
+## Quick Start
+
+Requires **Windows 10 / 11** and **Python 3.10+**.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python app.py
+```
+
+To launch without a console window:
+
+```powershell
+pythonw app.py
+```
+
+## Controls & Settings
+
+| Control | Action / Range | Default |
+| --- | --- | --- |
+| **Mouse orb** | Click to toggle `Watching` / `Sleeping` (paused) | `Watching` |
+| **Keep Still / Gentle Move** | Switch between zero-move pings and Bezier glides | `Keep Still` |
+| **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating | `15 s` |
+| **Interval** (`Tune`) | `2–300 s` base cadence (`±35%` jitter) | `8 s` |
+| **Hotkey chip** (bottom-left) | Cycle `HOTKEY_PRESETS` (or retry if `No hotkey`) | `Ctrl + Alt + M` |
+| **Tray / Close button** | Minimize to system tray (`Quit` exits completely) | — |
+
+Settings are saved automatically via `QSettings("InfMouse", "InfMouse")` (Windows Registry under `HKCU\Software\InfMouse\InfMouse`).
+
+## How It Works
+
+```text
+  [Watching] ──(idle_ms >= Idle wait)──▶ [Active]
+      ▲                                     │
+      └────(cursor > 3px or key tick)───────┘
+                         │
+            (Orb click / Global hotkey)
+                         ▼
+                     [Paused]
+```
+
+- While `Watching`, the outer ring fills toward your configured `Idle wait`.
+- While `Active`, `SetThreadExecutionState` keeps the system and display awake and InfMouse sends either a zero-displacement mouse ping (`Keep Still`) or a short Bezier glide (`Gentle Move`) every jittered interval.
+- The moment you touch the mouse or keyboard, `IdleStateTracker` drops back to `Watching`.
+
+## Code Snippets
+
+### Track idle state transitions (`motion.py`)
+
+```python
+import random
+from motion import IdleStateTracker, MoverState
+
+tracker = IdleStateTracker()
+rng = random.Random(42)
+
+# Stay watching before threshold
+assert not tracker.evaluate(
+    now_ms=1000, idle_ms=5000, input_tick=100, cursor_pos=(500, 500), idle_threshold_s=15
+)
+assert tracker.state == MoverState.WATCHING
+
+# Reach threshold -> becomes ACTIVE and requests first keep-awake action
+assert tracker.evaluate(
+    now_ms=2000, idle_ms=15000, input_tick=100, cursor_pos=(500, 500), idle_threshold_s=15
+)
+tracker.note_self_move_finished(
+    now_ms=2250, cursor_pos=(520, 512), input_tick=200, base_interval_s=8, rng=rng
+)
+
+# User moves cursor > 3px -> immediately yields back to WATCHING
+assert not tracker.evaluate(
+    now_ms=2500, idle_ms=0, input_tick=200, cursor_pos=(540, 512), idle_threshold_s=15
+)
+assert tracker.state == MoverState.WATCHING
+```
+
+### Generate a monitor-clamped Bezier cursor path (`motion.py` + `win_input.py`)
+
+```python
+import random
+from motion import generate_natural_path, pick_natural_target
+from win_input import get_cursor_pos, get_monitor_bounds_at
+
+rng = random.Random(7)
+pos = get_cursor_pos()
+bounds = get_monitor_bounds_at(*pos)  # (left, top, right, bottom) of current monitor
+target = pick_natural_target(current=pos, anchor=pos, bounds=bounds, max_drift=45, margin=24, rng=rng)
+path = generate_natural_path(pos, target, steps=18, rng=rng)
+print(f"Start: {pos} -> Target: {target} ({len(path)} steps)")
+```
+
+### Query Windows idle time & send a zero-move ping (`win_input.py`)
+
+```python
+from win_input import get_idle_info, send_zero_move, set_keep_awake
+
+idle_ms, last_tick = get_idle_info()
+print(f"OS idle: {idle_ms} ms (tick={last_tick})")
+
+set_keep_awake(True)
+ok = send_zero_move()  # False if blocked by UIPI (e.g. elevated window focused)
+print("Ping sent:", ok)
+set_keep_awake(False)
+```
+
+## Project Structure
+
+- `app.py` — PyQt6 window, `MouseHeroButton` orb, system tray icon, `QSettings` persistence, single-instance IPC, and `WM_HOTKEY` filter
+- `motion.py` — Cubic Bezier path generator, `pick_natural_target`, and `IdleStateTracker`
+- `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`)
+- `test_infmouse.py` — Unit and PyQt6 UI tests
+- `requirements.txt` — Python dependencies (`PyQt6`)
+
+## Troubleshooting
+
+- **`OS blocked input · retrying`**: Windows UIPI prevents a standard-privilege process from calling `SendInput` while an elevated (Administrator) window or the lock screen has focus. `SetThreadExecutionState` still prevents sleep/display-off, or you can run InfMouse from an elevated terminal if needed.
+- **`No hotkey`**: All four preset shortcuts are already registered by other apps. Click the bottom-left hotkey chip to retry after freeing one.
+
+## Tests
+
+```powershell
+python -m unittest -v
+```

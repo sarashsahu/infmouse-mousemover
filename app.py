@@ -1,0 +1,993 @@
+"""InfMouse: Playful, uncluttered smart keep-awake desktop & tray app."""
+
+from __future__ import annotations
+
+from collections import deque
+import ctypes.wintypes as wintypes
+import math
+import random
+import sys
+import time
+
+from PyQt6.QtCore import QAbstractNativeEventFilter, QPointF, QRectF, QSettings, Qt, QTimer
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtGui import (
+    QAction,
+    QColor,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSpinBox,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from motion import IdleStateTracker, MoverState, generate_natural_path, pick_natural_target
+from win_input import (
+    MOD_ALT,
+    MOD_CONTROL,
+    MOD_SHIFT,
+    WM_HOTKEY,
+    get_cursor_pos,
+    get_idle_info,
+    get_monitor_bounds_at,
+    move_mouse_to,
+    register_hotkey,
+    send_zero_move,
+    set_keep_awake,
+    unregister_hotkey,
+)
+
+HOTKEY_ID = 1
+SINGLE_INSTANCE_KEY = "InfMouseSingleInstance"
+HOTKEY_PRESETS: list[tuple[str, int, int]] = [
+    ("Ctrl + Alt + M", MOD_CONTROL | MOD_ALT, ord("M")),
+    ("Ctrl + Shift + M", MOD_CONTROL | MOD_SHIFT, ord("M")),
+    ("Ctrl + Alt + P", MOD_CONTROL | MOD_ALT, ord("P")),
+    ("Ctrl + Shift + Space", MOD_CONTROL | MOD_SHIFT, 0x20),
+]
+
+STATE_COLORS = {
+    MoverState.ACTIVE: "#34d399",
+    MoverState.WATCHING: "#38bdf8",
+    MoverState.PAUSED: "#64748b",
+}
+
+APP_STYLESHEET = """
+QWidget#rootWindow {
+    background-color: #13151b;
+    color: #f8fafc;
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    font-size: 13px;
+}
+QLabel#brandLabel {
+    color: #f8fafc;
+    font-size: 15px;
+    font-weight: 600;
+}
+QLabel#heroTitle {
+    color: #f8fafc;
+    font-size: 16px;
+    font-weight: 600;
+}
+QLabel#heroSub {
+    color: #94a3b8;
+    font-size: 12px;
+}
+QPushButton#topPill {
+    background-color: #1c1f29;
+    color: #94a3b8;
+    border: 1px solid #282c3a;
+    border-radius: 7px;
+    font-size: 12px;
+    padding: 4px 10px;
+}
+QPushButton#topPill:hover {
+    color: #f8fafc;
+    border-color: #3a4054;
+}
+QPushButton#quitPill {
+    background-color: #1c1f29;
+    color: #94a3b8;
+    border: 1px solid #282c3a;
+    border-radius: 7px;
+    font-size: 12px;
+    padding: 4px 10px;
+}
+QPushButton#quitPill:hover {
+    color: #fda4af;
+    border-color: #7f1d1d;
+    background-color: #26191e;
+}
+QFrame#modeSeg {
+    background-color: #1b1e27;
+    border: 1px solid #282c3a;
+    border-radius: 10px;
+}
+QPushButton#segBtn {
+    background: transparent;
+    color: #94a3b8;
+    border: none;
+    border-radius: 7px;
+    font-weight: 500;
+    font-size: 12px;
+    padding: 7px 10px;
+}
+QPushButton#segBtn:hover {
+    color: #e2e8f0;
+}
+QPushButton#segBtn[active="true"] {
+    background-color: #2b3040;
+    color: #f8fafc;
+    font-weight: 600;
+}
+QPushButton#footerChip {
+    background-color: #1b1e27;
+    color: #cbd5e1;
+    border: 1px solid #282c3a;
+    border-radius: 7px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    padding: 5px 10px;
+}
+QPushButton#footerChip:hover {
+    border-color: #3a4054;
+    color: #ffffff;
+}
+QPushButton#tuneBtn {
+    background: transparent;
+    color: #94a3b8;
+    border: none;
+    font-size: 12px;
+    padding: 5px 6px;
+}
+QPushButton#tuneBtn:hover {
+    color: #f8fafc;
+}
+QFrame#tuneCard {
+    background-color: #1b1e27;
+    border: 1px solid #282c3a;
+    border-radius: 10px;
+}
+QLabel#tuneLabel {
+    color: #94a3b8;
+    font-size: 12px;
+}
+QFrame#stepperBox {
+    background-color: #232734;
+    border: 1px solid #313647;
+    border-radius: 7px;
+}
+QSpinBox#stepperInput {
+    background: transparent;
+    border: none;
+    color: #f8fafc;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 12px;
+}
+QPushButton#stepperBtn {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    margin: 2px 0;
+    color: #94a3b8;
+    font-size: 14px;
+    font-weight: 600;
+    min-width: 24px;
+    max-width: 24px;
+}
+QPushButton#stepperBtn:hover {
+    background-color: #2f3546;
+    color: #f8fafc;
+}
+QMenu {
+    background-color: #1b1e27;
+    color: #f8fafc;
+    border: 1px solid #2d3242;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 5px;
+}
+QMenu::item:selected {
+    background-color: #2b3040;
+}
+QMenu::item:disabled {
+    color: #64748b;
+}
+QMenu::separator {
+    height: 1px;
+    background-color: #282c3a;
+    margin: 4px 6px;
+}
+"""
+
+
+def apply_dark_palette(app: QApplication | None) -> None:
+    """Keep Fusion base colors aligned with the dark graphite palette."""
+    if app is None:
+        return
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#13151b"))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#f8fafc"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#232734"))
+    palette.setColor(QPalette.ColorRole.Button, QColor("#1b1e27"))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#f8fafc"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#f8fafc"))
+    app.setPalette(palette)
+
+
+def make_tray_icon(state: MoverState) -> QIcon:
+    """Render a crisp status icon in memory with no external image assets."""
+    color_hex = STATE_COLORS[state]
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor("#0f172a"), 4))
+    painter.setBrush(QColor(color_hex))
+    painter.drawEllipse(6, 6, 52, 52)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#ffffff"))
+    painter.drawEllipse(24, 24, 16, 16)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class GlobalHotkeyFilter(QAbstractNativeEventFilter):
+    """Forwards Win32 WM_HOTKEY events for HOTKEY_ID to a callback."""
+
+    def __init__(self, on_hotkey) -> None:
+        super().__init__()
+        self._on_hotkey = on_hotkey
+
+    def nativeEventFilter(self, eventType, message):  # noqa: N802 (Qt override)
+        if eventType == b"windows_generic_MSG" and message is not None:
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                self._on_hotkey()
+                return True, 0
+        return False, 0
+
+
+class StepperSpin(QFrame):
+    """Compact pill stepper wrapping a buttonless QSpinBox."""
+
+    def __init__(self, minimum: int, maximum: int, value: int, suffix: str) -> None:
+        super().__init__()
+        self.setObjectName("stepperBox")
+        self.setFixedHeight(30)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(2, 0, 2, 0)
+        layout.setSpacing(0)
+
+        self._minus = QPushButton("−")
+        self._minus.setObjectName("stepperBtn")
+        self._minus.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._minus.setAutoRepeat(True)
+        self._minus.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._spin = QSpinBox()
+        self._spin.setObjectName("stepperInput")
+        self._spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self._spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._spin.setRange(minimum, maximum)
+        self._spin.setValue(value)
+        self._spin.setSuffix(suffix)
+        self._spin.setKeyboardTracking(False)
+        self.valueChanged = self._spin.valueChanged
+
+        self._plus = QPushButton("+")
+        self._plus.setObjectName("stepperBtn")
+        self._plus.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._plus.setAutoRepeat(True)
+        self._plus.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._minus.clicked.connect(self._spin.stepDown)
+        self._plus.clicked.connect(self._spin.stepUp)
+
+        layout.addWidget(self._minus)
+        layout.addWidget(self._spin, 1)
+        layout.addWidget(self._plus)
+
+    def value(self) -> int:
+        return self._spin.value()
+
+    def setValue(self, val: int) -> None:  # noqa: N802 (Qt naming parity)
+        self._spin.setValue(val)
+
+
+class MouseHeroButton(QPushButton):
+    """Playful interactive mouse orb: shows state, idle ring, and toggles pause on click."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(148, 148)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFlat(True)
+
+        self._state = MoverState.WATCHING
+        self._idle_ratio = 0.0
+        self._still_mode = True
+        self._bounce = 0.0
+        self._hovered = False
+        self._trail: deque[tuple[float, float]] = deque(maxlen=20)
+
+        self._bounce_timer = QTimer(self)
+        self._bounce_timer.setInterval(25)
+        self._bounce_timer.timeout.connect(self._tick_bounce)
+
+    def set_status(self, state: MoverState, idle_ratio: float, still_mode: bool) -> None:
+        clamped_ratio = max(0.0, min(1.0, idle_ratio))
+        had_trail = bool(self._trail) and (state != MoverState.ACTIVE or still_mode)
+        if had_trail:
+            self._trail.clear()
+        if (
+            self._state == state
+            and abs(self._idle_ratio - clamped_ratio) < 1e-4
+            and self._still_mode == still_mode
+            and not had_trail
+        ):
+            return
+        self._state = state
+        self._idle_ratio = clamped_ratio
+        self._still_mode = still_mode
+        self.update()
+
+    def trigger_ping_bounce(self) -> None:
+        self._bounce = 1.0
+        if not self._bounce_timer.isActive():
+            self._bounce_timer.start()
+        self.update()
+
+    def push_offset(self, dx: float, dy: float, max_drift: float = 45.0) -> None:
+        nx = max(-1.0, min(1.0, dx / max(1.0, max_drift)))
+        ny = max(-1.0, min(1.0, dy / max(1.0, max_drift)))
+        self._trail.append((nx, ny))
+        self.update()
+
+    def _tick_bounce(self) -> None:
+        self._bounce = max(0.0, self._bounce - 0.1)
+        if self._bounce <= 0.0:
+            self._bounce_timer.stop()
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._hovered = True
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._hovered = False
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        accent = QColor(STATE_COLORS[self._state])
+        ring_r = 62.0 + self._bounce * 3.0
+
+        # Subtle outer halo on active state or ping bounce.
+        if self._state == MoverState.ACTIVE:
+            halo = QColor(accent)
+            halo.setAlpha(round(26 + self._bounce * 40))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(QPointF(cx, cy), ring_r + 7, ring_r + 7)
+
+        # Progress / status ring.
+        ring_rect = QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor("#222633"), 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawEllipse(ring_rect)
+
+        if self._state == MoverState.WATCHING and self._idle_ratio > 0.0:
+            painter.setPen(QPen(accent, 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(ring_rect, 90 * 16, round(-self._idle_ratio * 360 * 16))
+        elif self._state == MoverState.ACTIVE:
+            painter.setPen(QPen(accent, 4.5))
+            painter.drawEllipse(ring_rect)
+
+        # Tactile inner button disc.
+        disc_r = 49.0 - (1.5 if self.isDown() else 0.0)
+        fill = QColor("#252938" if self._hovered else "#1d202b")
+        painter.setPen(QPen(QColor("#2d3242"), 1.2))
+        painter.setBrush(fill)
+        painter.drawEllipse(QPointF(cx, cy), disc_r, disc_r)
+
+        # Optional subtle motion trail inside the disc when Gentle Move is active.
+        if self._state == MoverState.ACTIVE and not self._still_mode and len(self._trail) >= 2:
+            pts = [QPointF(cx + nx * 30, cy + ny * 30) for nx, ny in self._trail]
+            for i in range(len(pts) - 1):
+                c = QColor(accent)
+                c.setAlpha(round(40 + 130 * ((i + 1) / len(pts))))
+                painter.setPen(QPen(c, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(pts[i], pts[i + 1])
+
+        self._draw_mouse_character(painter, cx, cy - self._bounce * 3.0, accent)
+        painter.end()
+
+    def _draw_mouse_character(self, painter: QPainter, cx: float, cy: float, accent: QColor) -> None:
+        fur = QColor("#cbd5e1") if self._state != MoverState.PAUSED else QColor("#64748b")
+        inner_ear = QColor("#fb7185") if self._state != MoverState.PAUSED else QColor("#475569")
+        eye_color = QColor("#0f172a")
+
+        # Left & right round mouse ears.
+        for side in (-1, 1):
+            ex, ey = cx + side * 16, cy - 13
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fur)
+            painter.drawEllipse(QPointF(ex, ey), 9.5, 9.5)
+            painter.setBrush(inner_ear)
+            painter.drawEllipse(QPointF(ex, ey), 5.0, 5.0)
+
+        # Cute rounded mouse head.
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fur)
+        painter.drawEllipse(QPointF(cx, cy + 4), 21, 18)
+
+        if self._state == MoverState.PAUSED:
+            # Sleepy closed eyes.
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(eye_color, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for side in (-1, 1):
+                arc = QRectF(cx + side * 8 - 4, cy - 1, 8, 5)
+                painter.drawArc(arc, 180 * 16, 180 * 16)
+            # Small floating "z".
+            painter.setPen(QColor("#94a3b8"))
+            font = painter.font()
+            font.setPointSize(9)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(QPointF(cx + 22, cy - 16), "z")
+        elif self._state == MoverState.ACTIVE:
+            # Happy perked arc eyes (^ ^).
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(eye_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for side in (-1, 1):
+                arc = QRectF(cx + side * 8 - 3.5, cy - 2, 7, 5)
+                painter.drawArc(arc, 0, 180 * 16)
+        else:
+            # Alert round eyes looking slightly toward the idle progress arc.
+            look_x = math.sin(self._idle_ratio * math.tau) * 1.1
+            look_y = -math.cos(self._idle_ratio * math.tau) * 1.1
+            painter.setBrush(eye_color)
+            for side in (-1, 1):
+                painter.drawEllipse(QPointF(cx + side * 7.5 + look_x, cy + 1 + look_y), 2.7, 2.7)
+
+        # Little pink nose + whiskers.
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent if self._state == MoverState.ACTIVE else inner_ear)
+        painter.drawEllipse(QPointF(cx, cy + 9.5), 3.3, 2.5)
+
+        painter.setPen(QPen(QColor("#94a3b8"), 1.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for side in (-1, 1):
+            painter.drawLine(QPointF(cx + side * 11, cy + 8), QPointF(cx + side * 19, cy + 6.5))
+            painter.drawLine(QPointF(cx + side * 11, cy + 11), QPointF(cx + side * 19, cy + 12))
+
+
+class InfMouseWindow(QWidget):
+    """Playful, low-clutter keep-awake window backed by a system tray icon."""
+
+    def __init__(self, settings: QSettings | None = None) -> None:
+        super().__init__()
+        self.setObjectName("rootWindow")
+        self.setWindowTitle("InfMouse")
+        self.setFixedWidth(316)
+
+        self._settings = settings if settings is not None else QSettings("InfMouse", "InfMouse")
+        self._rng = random.Random()
+        self._tracker = IdleStateTracker()
+        self._quitting = False
+        self._tray_notified = False
+        self._pending_path: list[tuple[int, int]] = []
+        self._expected_step_pos: tuple[int, int] | None = None
+        self._last_icon_state: MoverState | None = None
+        self._awake_flag = False
+        self._input_blocked = False
+        self._still_mode = True
+        self._hotkey_idx = 0
+        self._hotkey_registered = False
+
+        self._build_ui()
+        self._load_settings()
+        self._idle_spin.valueChanged.connect(self._save_settings)
+        self._interval_spin.valueChanged.connect(self._save_settings)
+        self._build_tray()
+        self._setup_timers()
+
+        self._hwnd = int(self.winId())
+        self._register_initial_hotkey()
+        self._refresh_ui(idle_ms=0)
+
+    def _build_ui(self) -> None:
+        apply_dark_palette(QApplication.instance())
+        self.setStyleSheet(APP_STYLESHEET)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(14)
+
+        # Quiet top bar
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(6)
+        brand = QLabel("InfMouse")
+        brand.setObjectName("brandLabel")
+        top_bar.addWidget(brand)
+        top_bar.addStretch(1)
+
+        hide_btn = QPushButton("Tray")
+        hide_btn.setObjectName("topPill")
+        hide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        hide_btn.setToolTip("Minimize to system tray")
+        hide_btn.clicked.connect(self.hide)
+        top_bar.addWidget(hide_btn)
+
+        quit_btn = QPushButton("Quit")
+        quit_btn.setObjectName("quitPill")
+        quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        quit_btn.clicked.connect(self.quit_app)
+        top_bar.addWidget(quit_btn)
+        root.addLayout(top_bar)
+
+        # Playful interactive hero centerpiece
+        hero_box = QVBoxLayout()
+        hero_box.setSpacing(8)
+        hero_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._hero_btn = MouseHeroButton()
+        self._hero_btn.clicked.connect(self.toggle_pause)
+        hero_box.addWidget(self._hero_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        self._hero_title = QLabel("Watching")
+        self._hero_title.setObjectName("heroTitle")
+        self._hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_box.addWidget(self._hero_title)
+
+        self._hero_sub = QLabel("Tap mouse to pause")
+        self._hero_sub.setObjectName("heroSub")
+        self._hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_box.addWidget(self._hero_sub)
+        root.addLayout(hero_box)
+
+        # Clean 2-pill mode toggle
+        mode_frame = QFrame()
+        mode_frame.setObjectName("modeSeg")
+        mode_layout = QHBoxLayout(mode_frame)
+        mode_layout.setContentsMargins(3, 3, 3, 3)
+        mode_layout.setSpacing(4)
+
+        self._still_btn = QPushButton("Keep Still")
+        self._still_btn.setObjectName("segBtn")
+        self._still_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._still_btn.clicked.connect(lambda: self._set_mode(True))
+
+        self._move_btn = QPushButton("Gentle Move")
+        self._move_btn.setObjectName("segBtn")
+        self._move_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._move_btn.clicked.connect(lambda: self._set_mode(False))
+
+        mode_layout.addWidget(self._still_btn, 1)
+        mode_layout.addWidget(self._move_btn, 1)
+        root.addWidget(mode_frame)
+
+        # Optional collapsible timing drawer (hidden by default to stay uncluttered)
+        self._tune_card = QFrame()
+        self._tune_card.setObjectName("tuneCard")
+        tune_layout = QHBoxLayout(self._tune_card)
+        tune_layout.setContentsMargins(10, 10, 10, 10)
+        tune_layout.setSpacing(10)
+
+        col_wait = QVBoxLayout()
+        col_wait.setSpacing(4)
+        lbl_wait = QLabel("Idle wait")
+        lbl_wait.setObjectName("tuneLabel")
+        self._idle_spin = StepperSpin(3, 600, 15, " s")
+        col_wait.addWidget(lbl_wait)
+        col_wait.addWidget(self._idle_spin)
+
+        col_int = QVBoxLayout()
+        col_int.setSpacing(4)
+        lbl_int = QLabel("Interval")
+        lbl_int.setObjectName("tuneLabel")
+        self._interval_spin = StepperSpin(2, 300, 8, " s")
+        col_int.addWidget(lbl_int)
+        col_int.addWidget(self._interval_spin)
+
+        tune_layout.addLayout(col_wait, 1)
+        tune_layout.addLayout(col_int, 1)
+        self._tune_card.hide()
+        root.addWidget(self._tune_card)
+
+        # Quiet footer: clickable hotkey badge + Tune toggle
+        footer = QHBoxLayout()
+        footer.setSpacing(6)
+        self._hotkey_btn = QPushButton("Ctrl + Alt + M")
+        self._hotkey_btn.setObjectName("footerChip")
+        self._hotkey_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hotkey_btn.setToolTip("Global pause/resume hotkey (click to switch)")
+        self._hotkey_btn.clicked.connect(self._cycle_hotkey)
+        footer.addWidget(self._hotkey_btn)
+
+        footer.addStretch(1)
+
+        self._tune_btn = QPushButton("Tune ▾")
+        self._tune_btn.setObjectName("tuneBtn")
+        self._tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tune_btn.clicked.connect(self._toggle_tune)
+        footer.addWidget(self._tune_btn)
+        root.addLayout(footer)
+
+    def _build_tray(self) -> None:
+        self._tray = QSystemTrayIcon(self)
+        self._tray.activated.connect(self._on_tray_activated)
+
+        menu = QMenu(self)
+        self._tray_status_action = QAction("Status: Watching", self)
+        self._tray_status_action.setEnabled(False)
+        menu.addAction(self._tray_status_action)
+        menu.addSeparator()
+
+        self._tray_toggle_action = QAction("Pause", self)
+        self._tray_toggle_action.triggered.connect(self.toggle_pause)
+        menu.addAction(self._tray_toggle_action)
+
+        show_action = QAction("Show Window", self)
+        show_action.triggered.connect(self._show_window)
+        menu.addAction(show_action)
+
+        menu.addSeparator()
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self.quit_app)
+        menu.addAction(quit_action)
+
+        self._tray.setContextMenu(menu)
+        self._tray.show()
+
+    def _setup_timers(self) -> None:
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(250)
+        self._poll_timer.timeout.connect(self._on_poll)
+        self._poll_timer.start()
+
+        self._step_timer = QTimer(self)
+        self._step_timer.setInterval(16)
+        self._step_timer.timeout.connect(self._on_step)
+
+    def _load_settings(self) -> None:
+        self._still_mode = self._settings.value("still_mode", True, type=bool)
+        idle_wait = self._settings.value("idle_wait", 15, type=int)
+        interval = self._settings.value("interval", 8, type=int)
+        hotkey_idx = self._settings.value("hotkey_idx", 0, type=int)
+        self._idle_spin.setValue(max(3, min(600, idle_wait)))
+        self._interval_spin.setValue(max(2, min(300, interval)))
+        self._hotkey_idx = hotkey_idx if 0 <= hotkey_idx < len(HOTKEY_PRESETS) else 0
+
+    def _save_settings(self) -> None:
+        self._settings.setValue("still_mode", self._still_mode)
+        self._settings.setValue("idle_wait", self._idle_spin.value())
+        self._settings.setValue("interval", self._interval_spin.value())
+        self._settings.setValue("hotkey_idx", self._hotkey_idx)
+
+    def _current_hotkey_label(self) -> str:
+        return HOTKEY_PRESETS[self._hotkey_idx][0] if self._hotkey_registered else "No hotkey"
+
+    def _register_initial_hotkey(self) -> None:
+        order = [self._hotkey_idx] + [i for i in range(len(HOTKEY_PRESETS)) if i != self._hotkey_idx]
+        for idx in order:
+            _, mods, vk = HOTKEY_PRESETS[idx]
+            if register_hotkey(self._hwnd, HOTKEY_ID, mods, vk):
+                self._hotkey_idx = idx
+                self._hotkey_registered = True
+                return
+        self._hotkey_registered = False
+
+    def _cycle_hotkey(self) -> None:
+        unregister_hotkey(self._hwnd, HOTKEY_ID)
+        self._hotkey_registered = False
+        for step in range(1, len(HOTKEY_PRESETS) + 1):
+            idx = (self._hotkey_idx + step) % len(HOTKEY_PRESETS)
+            _, mods, vk = HOTKEY_PRESETS[idx]
+            if register_hotkey(self._hwnd, HOTKEY_ID, mods, vk):
+                self._hotkey_idx = idx
+                self._hotkey_registered = True
+                self._save_settings()
+                break
+        self._refresh_ui(idle_ms=get_idle_info()[0])
+
+    def _toggle_tune(self) -> None:
+        visible = not self._tune_card.isVisible()
+        self._tune_card.setVisible(visible)
+        self._tune_btn.setText("Tune ▴" if visible else "Tune ▾")
+        self.adjustSize()
+
+    def _set_mode(self, still: bool) -> None:
+        self._still_mode = still
+        if still:
+            self._abort_motion()
+        self._save_settings()
+        self._refresh_ui(idle_ms=get_idle_info()[0])
+
+    def _is_still_mode(self) -> bool:
+        return self._still_mode
+
+    def _sync_keep_awake(self, active: bool) -> None:
+        if active != self._awake_flag:
+            set_keep_awake(active)
+            self._awake_flag = active
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            if self.isVisible():
+                self.hide()
+            else:
+                self._show_window()
+
+    def _show_window(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def toggle_pause(self) -> None:
+        new_state = self._tracker.toggle_pause()
+        self._input_blocked = False
+        if new_state == MoverState.PAUSED:
+            self._abort_motion()
+            self._sync_keep_awake(False)
+        self._refresh_ui(idle_ms=get_idle_info()[0])
+
+    def _abort_motion(self) -> None:
+        self._step_timer.stop()
+        self._pending_path.clear()
+        self._expected_step_pos = None
+
+    def _on_poll(self) -> None:
+        if self._step_timer.isActive():
+            return
+
+        now_ms = int(time.monotonic() * 1000)
+        idle_ms, input_tick = get_idle_info()
+        cursor_pos = get_cursor_pos()
+
+        should_move = self._tracker.evaluate(
+            now_ms=now_ms,
+            idle_ms=idle_ms,
+            input_tick=input_tick,
+            cursor_pos=cursor_pos,
+            idle_threshold_s=float(self._idle_spin.value()),
+        )
+        if self._tracker.state != MoverState.ACTIVE:
+            self._input_blocked = False
+        self._sync_keep_awake(self._tracker.state == MoverState.ACTIVE)
+
+        if should_move and self._tracker.anchor is not None:
+            if self._still_mode:
+                if send_zero_move():
+                    self._input_blocked = False
+                    _, after_tick = get_idle_info()
+                    self._tracker.note_self_move_finished(
+                        now_ms=now_ms,
+                        cursor_pos=get_cursor_pos(),
+                        input_tick=after_tick,
+                        base_interval_s=float(self._interval_spin.value()),
+                        rng=self._rng,
+                    )
+                    self._hero_btn.trigger_ping_bounce()
+                    idle_ms = 0
+                else:
+                    self._input_blocked = True
+                    self._tracker.next_move_at_ms = now_ms + 2000
+            else:
+                bounds = get_monitor_bounds_at(cursor_pos[0], cursor_pos[1])
+                target = pick_natural_target(
+                    current=cursor_pos,
+                    anchor=self._tracker.anchor,
+                    bounds=bounds,
+                    rng=self._rng,
+                )
+                steps = self._rng.randint(14, 24)
+                self._pending_path = generate_natural_path(cursor_pos, target, steps=steps, rng=self._rng)
+                self._expected_step_pos = cursor_pos
+                self._step_timer.start()
+
+        self._refresh_ui(idle_ms=idle_ms)
+
+    def _on_step(self) -> None:
+        if self._tracker.state != MoverState.ACTIVE or not self._pending_path:
+            self._abort_motion()
+            return
+
+        cur = get_cursor_pos()
+        if self._expected_step_pos is not None:
+            if abs(cur[0] - self._expected_step_pos[0]) > 8 or abs(cur[1] - self._expected_step_pos[1]) > 8:
+                self._abort_motion()
+                self._tracker.cancel_active_to_watching()
+                self._refresh_ui(idle_ms=get_idle_info()[0])
+                return
+
+        next_pt = self._pending_path.pop(0)
+        if not move_mouse_to(next_pt[0], next_pt[1]):
+            self._abort_motion()
+            self._input_blocked = True
+            self._tracker.next_move_at_ms = int(time.monotonic() * 1000) + 2000
+            self._refresh_ui(idle_ms=get_idle_info()[0])
+            return
+        self._input_blocked = False
+        self._expected_step_pos = next_pt
+        if self._tracker.anchor is not None:
+            self._hero_btn.push_offset(
+                next_pt[0] - self._tracker.anchor[0],
+                next_pt[1] - self._tracker.anchor[1],
+            )
+
+        if not self._pending_path:
+            self._step_timer.stop()
+            self._expected_step_pos = None
+            now_ms = int(time.monotonic() * 1000)
+            _, input_tick = get_idle_info()
+            self._tracker.note_self_move_finished(
+                now_ms=now_ms,
+                cursor_pos=get_cursor_pos(),
+                input_tick=input_tick,
+                base_interval_s=float(self._interval_spin.value()),
+                rng=self._rng,
+            )
+            self._hero_btn.trigger_ping_bounce()
+            self._refresh_ui(idle_ms=0)
+
+    def _refresh_ui(self, idle_ms: int) -> None:
+        state = self._tracker.state
+        hotkey = self._current_hotkey_label()
+        wait_s = self._idle_spin.value()
+        moves = self._tracker.moves_done
+        unit = ("ping" if moves == 1 else "pings") if self._still_mode else ("move" if moves == 1 else "moves")
+
+        if state == MoverState.ACTIVE:
+            idle_ratio = 1.0
+            self._hero_title.setText("Keeping PC awake")
+            if self._input_blocked:
+                self._hero_sub.setText("OS blocked input · retrying")
+                tray_state = "Active (OS blocked)"
+            elif self._step_timer.isActive():
+                self._hero_sub.setText(f"Gliding gently · {moves} {unit}")
+                tray_state = "Active"
+            else:
+                rem_s = max(0, (self._tracker.next_move_at_ms - int(time.monotonic() * 1000) + 999) // 1000)
+                self._hero_sub.setText(f"{moves} {unit} · next in {rem_s}s")
+                tray_state = "Active"
+        elif state == MoverState.WATCHING:
+            idle_ratio = min(1.0, idle_ms / max(1, wait_s * 1000))
+            rem_wait = max(0, wait_s - idle_ms // 1000)
+            self._hero_title.setText("Watching for idle")
+            self._hero_sub.setText(f"Starts in {rem_wait}s · tap mouse to pause")
+            tray_state = "Watching"
+        else:
+            idle_ratio = 0.0
+            self._hero_title.setText("Sleeping")
+            self._hero_sub.setText("Tap mouse or press hotkey to wake")
+            tray_state = "Paused"
+
+        self._hero_btn.set_status(state, idle_ratio, self._still_mode)
+
+        # Re-polish segmented buttons when active property changes.
+        for btn, active in ((self._still_btn, self._still_mode), (self._move_btn, not self._still_mode)):
+            if btn.property("active") != active:
+                btn.setProperty("active", active)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+
+        self._hotkey_btn.setText(hotkey)
+        self._hotkey_btn.setToolTip(
+            "Global pause/resume hotkey (click to switch)"
+            if self._hotkey_registered
+            else "No global hotkey available (click to retry)"
+        )
+        toggle_text = "Resume" if state == MoverState.PAUSED else "Pause"
+        self._tray_toggle_action.setText(f"{toggle_text} ({hotkey})" if self._hotkey_registered else toggle_text)
+        self._tray_status_action.setText(f"Status: {tray_state}")
+        self._tray.setToolTip(
+            f"InfMouse — {tray_state} [{hotkey}]" if self._hotkey_registered else f"InfMouse — {tray_state}"
+        )
+
+        if state != self._last_icon_state:
+            icon = make_tray_icon(state)
+            self._tray.setIcon(icon)
+            self.setWindowIcon(icon)
+            self._last_icon_state = state
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if self._quitting:
+            event.accept()
+            return
+        event.ignore()
+        self.hide()
+        if not self._tray_notified:
+            self._tray_notified = True
+            hint = (
+                f"Press {self._current_hotkey_label()} anytime to pause or resume."
+                if self._hotkey_registered
+                else "Click the tray icon anytime to show or pause."
+            )
+            self._tray.showMessage(
+                "InfMouse is running in the tray",
+                hint,
+                QSystemTrayIcon.MessageIcon.Information,
+                2500,
+            )
+
+    def quit_app(self) -> None:
+        if self._quitting:
+            return
+        self._quitting = True
+        self._abort_motion()
+        self._poll_timer.stop()
+        self._sync_keep_awake(False)
+        unregister_hotkey(self._hwnd, HOTKEY_ID)
+        self._tray.hide()
+        QApplication.quit()
+
+
+def _handle_instance_ping(server: QLocalServer, on_show) -> None:
+    while server.hasPendingConnections():
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.close()
+    on_show()
+
+
+def _acquire_single_instance(on_show, server_name: str = SINGLE_INSTANCE_KEY) -> QLocalServer | None:
+    sock = QLocalSocket()
+    sock.connectToServer(server_name)
+    if sock.waitForConnected(150):
+        sock.write(b"show")
+        sock.waitForBytesWritten(150)
+        sock.disconnectFromServer()
+        return None
+    QLocalServer.removeServer(server_name)
+    server = QLocalServer()
+    if server.listen(server_name):
+        server.newConnection.connect(lambda: _handle_instance_ping(server, on_show))
+    return server
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setQuitOnLastWindowClosed(False)
+
+    window = InfMouseWindow()
+    server = _acquire_single_instance(window._show_window)
+    if server is None:
+        window.quit_app()
+        return 0
+
+    hotkey_filter = GlobalHotkeyFilter(window.toggle_pause)
+    app.installNativeEventFilter(hotkey_filter)
+    app.aboutToQuit.connect(lambda: (server.close(), window.quit_app()))
+
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
