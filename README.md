@@ -11,6 +11,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 - **Gentle Move mode** — Optional smoothstep ease-in-out circular cursor paths (`24–34` steps at `16 ms` intervals) with configurable radius (`8–150 px`, default `28 px`), clamped to the current monitor via `MonitorFromPoint` + `GetMonitorInfoW`, always returning cleanly to the original cursor position with `±35%` interval jitter.
 - **Global hotkey** — Pause or resume from anywhere using `Ctrl + Alt + M`, `Ctrl + Shift + M`, `Ctrl + Alt + P`, or `Ctrl + Shift + Space` (persists your choice; falls back cleanly to `No hotkey` if all presets are occupied).
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
+- **Lock-screen pause & auto-resume** — Subscribes to Windows session notifications (`WM_WTSSESSION_CHANGE`); stops immediately when the PC locks (`WTS_SESSION_LOCK`) and resumes your previous active/watching state as soon as you unlock (`WTS_SESSION_UNLOCK`).
 - **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
 
 ## Quick Start

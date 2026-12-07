@@ -361,6 +361,47 @@ class WindowUiTests(unittest.TestCase):
             finally:
                 win2.quit_app()
 
+    def test_session_lock_stops_and_unlock_resumes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            infmouse_app, win = self._make_window(settings_path)
+            try:
+                # Auto mode: ACTIVE -> stops on lock -> resumes WATCHING on unlock.
+                win._tracker.state = MoverState.ACTIVE
+                win.on_session_lock_changed(True)
+                self.assertTrue(win._session_locked)
+                self.assertEqual(win._tracker.state, MoverState.PAUSED)
+                self.assertEqual(win._hero_title.text(), "Session locked")
+                self.assertFalse(win._awake_flag)
+
+                win.on_session_lock_changed(False)
+                self.assertFalse(win._session_locked)
+                self.assertEqual(win._tracker.state, MoverState.WATCHING)
+
+                # Paused before lock stays PAUSED on unlock.
+                win.toggle_pause()
+                self.assertEqual(win._tracker.state, MoverState.PAUSED)
+                win.on_session_lock_changed(True)
+                win.on_session_lock_changed(False)
+                self.assertEqual(win._tracker.state, MoverState.PAUSED)
+
+                # Manual mode ACTIVE -> stops on lock -> immediately restarts ACTIVE on unlock.
+                win._manual_btn.click()
+                with mock.patch.object(infmouse_app, "get_idle_info", return_value=(0, 100)), \
+                     mock.patch.object(infmouse_app, "get_cursor_pos", return_value=(300, 300)), \
+                     mock.patch.object(infmouse_app, "send_zero_move", return_value=True):
+                    win._hero_btn.click()
+                    self.assertEqual(win._tracker.state, MoverState.ACTIVE)
+                    self.assertEqual(win._tracker.moves_done, 1)
+
+                    win.on_session_lock_changed(True)
+                    self.assertEqual(win._tracker.state, MoverState.PAUSED)
+                    win.on_session_lock_changed(False)
+                    self.assertEqual(win._tracker.state, MoverState.ACTIVE)
+                    self.assertEqual(win._tracker.moves_done, 2)
+            finally:
+                win.quit_app()
+
 
 if __name__ == "__main__":
     unittest.main()

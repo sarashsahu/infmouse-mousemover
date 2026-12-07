@@ -10,6 +10,7 @@ import winreg
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
 
 INPUT_MOUSE = 0
 MOUSEEVENTF_MOVE = 0x0001
@@ -23,6 +24,10 @@ SM_CYVIRTUALSCREEN = 79
 MONITOR_DEFAULTTONEAREST = 2
 
 WM_HOTKEY = 0x0312
+WM_WTSSESSION_CHANGE = 0x02B1
+WTS_SESSION_LOCK = 0x7
+WTS_SESSION_UNLOCK = 0x8
+NOTIFY_FOR_THIS_SESSION = 0
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
@@ -118,6 +123,10 @@ user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.UnregisterHotKey.restype = wintypes.BOOL
 kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
 kernel32.SetThreadExecutionState.restype = wintypes.DWORD
+wtsapi32.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
+wtsapi32.WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
+wtsapi32.WTSUnRegisterSessionNotification.restype = wintypes.BOOL
 
 
 def get_idle_info() -> tuple[int, int]:
@@ -197,6 +206,16 @@ def register_hotkey(hwnd: int, hotkey_id: int, modifiers: int, vk: int) -> bool:
 def unregister_hotkey(hwnd: int, hotkey_id: int) -> None:
     """Unregister a previously registered system-wide hotkey."""
     user32.UnregisterHotKey(wintypes.HWND(hwnd), hotkey_id)
+
+
+def register_session_notification(hwnd: int) -> bool:
+    """Subscribe hwnd to WM_WTSSESSION_CHANGE notifications for this session."""
+    return bool(wtsapi32.WTSRegisterSessionNotification(wintypes.HWND(hwnd), NOTIFY_FOR_THIS_SESSION))
+
+
+def unregister_session_notification(hwnd: int) -> None:
+    """Unsubscribe hwnd from WM_WTSSESSION_CHANGE notifications."""
+    wtsapi32.WTSUnRegisterSessionNotification(wintypes.HWND(hwnd))
 
 
 def send_zero_move() -> bool:

@@ -44,6 +44,9 @@ from win_input import (
     MOD_SHIFT,
     RUN_KEY_PATH,
     WM_HOTKEY,
+    WM_WTSSESSION_CHANGE,
+    WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
     get_cursor_pos,
     get_idle_info,
     get_monitor_bounds_at,
@@ -51,10 +54,12 @@ from win_input import (
     is_autostart_enabled,
     move_mouse_to,
     register_hotkey,
+    register_session_notification,
     send_zero_move,
     set_autostart_enabled,
     set_keep_awake,
     unregister_hotkey,
+    unregister_session_notification,
 )
 
 HOTKEY_ID = 1
@@ -388,11 +393,13 @@ def make_tray_icon(state: MoverState) -> QIcon:
 
 
 class GlobalHotkeyFilter(QAbstractNativeEventFilter):
-    """Forwards Win32 WM_HOTKEY events for HOTKEY_ID to a callback."""
+    """Forwards Win32 WM_HOTKEY and WM_WTSSESSION_CHANGE events to callbacks."""
 
-    def __init__(self, on_hotkey) -> None:
+    def __init__(self, on_hotkey, on_session_change=None, hwnd: int | None = None) -> None:
         super().__init__()
         self._on_hotkey = on_hotkey
+        self._on_session_change = on_session_change
+        self._hwnd = hwnd
 
     def nativeEventFilter(self, eventType, message):  # noqa: N802 (Qt override)
         if eventType == b"windows_generic_MSG" and message is not None:
@@ -400,6 +407,15 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
             if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
                 self._on_hotkey()
                 return True, 0
+            if (
+                msg.message == WM_WTSSESSION_CHANGE
+                and self._on_session_change is not None
+                and (self._hwnd is None or int(msg.hwnd) == self._hwnd)
+            ):
+                if msg.wParam == WTS_SESSION_LOCK:
+                    self._on_session_change(True)
+                elif msg.wParam == WTS_SESSION_UNLOCK:
+                    self._on_session_change(False)
         return False, 0
 
 
@@ -600,6 +616,8 @@ class InfMouseWindow(QWidget):
         self._last_icon_state: MoverState | None = None
         self._awake_flag = False
         self._input_blocked = False
+        self._session_locked = False
+        self._resume_on_unlock: MoverState | None = None
         self._still_mode = True
         self._hotkey_idx = 0
         self._hotkey_registered = False
@@ -615,6 +633,7 @@ class InfMouseWindow(QWidget):
 
         self._hwnd = int(self.winId())
         self._register_initial_hotkey()
+        register_session_notification(self._hwnd)
         self._refresh_ui(idle_ms=0)
 
     def _build_ui(self) -> None:
@@ -935,6 +954,8 @@ class InfMouseWindow(QWidget):
         self.activateWindow()
 
     def toggle_pause(self) -> None:
+        if self._session_locked:
+            return
         now_ms = int(time.monotonic() * 1000)
         _, input_tick = get_idle_info()
         new_state = self._tracker.toggle_pause(
@@ -952,13 +973,46 @@ class InfMouseWindow(QWidget):
         else:
             self._refresh_ui(idle_ms=get_idle_info()[0])
 
+    def on_session_lock_changed(self, locked: bool) -> None:
+        """Stop keep-awake when Windows locks and restore previous state on unlock."""
+        if locked:
+            if self._session_locked:
+                return
+            self._session_locked = True
+            self._resume_on_unlock = self._tracker.state
+            self._abort_motion()
+            self._sync_keep_awake(False)
+            self._input_blocked = False
+            self._tracker.state = MoverState.PAUSED
+            self._tracker.anchor = None
+            self._refresh_ui(idle_ms=0)
+            return
+
+        if not self._session_locked:
+            return
+        self._session_locked = False
+        prev = self._resume_on_unlock
+        self._resume_on_unlock = None
+        if prev in (MoverState.WATCHING, MoverState.ACTIVE):
+            if self._tracker.manual_mode:
+                if prev == MoverState.ACTIVE:
+                    now_ms = int(time.monotonic() * 1000)
+                    _, input_tick = get_idle_info()
+                    self._tracker._activate(now_ms, get_cursor_pos(), input_tick)
+                    self._on_poll()
+                    return
+            else:
+                self._tracker.state = MoverState.WATCHING
+                self._tracker.anchor = None
+        self._refresh_ui(idle_ms=get_idle_info()[0])
+
     def _abort_motion(self) -> None:
         self._step_timer.stop()
         self._pending_path.clear()
         self._expected_step_pos = None
 
     def _on_poll(self) -> None:
-        if self._step_timer.isActive():
+        if self._step_timer.isActive() or self._session_locked:
             return
 
         now_ms = int(time.monotonic() * 1000)
@@ -1064,7 +1118,13 @@ class InfMouseWindow(QWidget):
         moves = self._tracker.moves_done
         unit = ("ping" if moves == 1 else "pings") if self._still_mode else ("move" if moves == 1 else "moves")
 
-        if state == MoverState.ACTIVE:
+        if self._session_locked:
+            idle_ratio = 0.0
+            self._hero_title.setText("Session locked")
+            self._hero_sub.setText("Stopped until you unlock")
+            tray_state = "Locked"
+            toggle_text = "Locked"
+        elif state == MoverState.ACTIVE:
             idle_ratio = 1.0
             self._hero_title.setText("Keeping PC awake")
             mode_suffix = " (Manual)" if self._tracker.manual_mode else ""
@@ -1125,6 +1185,7 @@ class InfMouseWindow(QWidget):
             if self._hotkey_registered
             else "No global hotkey available (click to retry)"
         )
+        self._tray_toggle_action.setEnabled(not self._session_locked)
         self._tray_toggle_action.setText(f"{toggle_text} ({hotkey})" if self._hotkey_registered else toggle_text)
         self._tray_status_action.setText(f"Status: {tray_state}")
         self._tray.setToolTip(
@@ -1165,6 +1226,7 @@ class InfMouseWindow(QWidget):
         self._poll_timer.stop()
         self._sync_keep_awake(False)
         unregister_hotkey(self._hwnd, HOTKEY_ID)
+        unregister_session_notification(self._hwnd)
         self._tray.hide()
         QApplication.quit()
 
@@ -1205,7 +1267,11 @@ def main() -> int:
     window = InfMouseWindow()
     holder.append(window)
 
-    hotkey_filter = GlobalHotkeyFilter(window.toggle_pause)
+    hotkey_filter = GlobalHotkeyFilter(
+        window.toggle_pause,
+        on_session_change=window.on_session_lock_changed,
+        hwnd=window._hwnd,
+    )
     app.installNativeEventFilter(hotkey_filter)
     app.aboutToQuit.connect(lambda: (server.close(), window.quit_app()))
 
