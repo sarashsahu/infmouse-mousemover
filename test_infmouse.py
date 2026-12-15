@@ -191,6 +191,13 @@ class WindowUiTests(unittest.TestCase):
 
                 window._hero_btn.click()
                 self.assertEqual(window._hero_title.text(), "Sleeping")
+
+                self.assertIn("v2.0", window._about_label.text())
+                self.assertIn("sarashsahu", window._about_label.text())
+                with mock.patch("PyQt6.QtGui.QDesktopServices.openUrl") as open_url:
+                    window._feedback_btn.click()
+                open_url.assert_called_once()
+                self.assertIn("mailto:sarashsahu.me@gmail.com", open_url.call_args.args[0].toString())
             finally:
                 window.quit_app()
 
@@ -208,6 +215,12 @@ class WindowUiTests(unittest.TestCase):
                 win1._idle_spin.setValue(25)
                 win1._interval_spin.setValue(12)
                 win1._radius_spin.setValue(42)
+                self.assertEqual(win1._theme_key, "rainbow")
+                win1._theme_btn.click()
+                self.assertEqual(win1._theme_key, "mint")
+                win1._swatch_btns["rose"].click()
+                self.assertEqual(win1._theme_key, "rose")
+                self.assertTrue(win1._swatch_btns["rose"].property("selected"))
 
                 win1.show()
                 ev = QCloseEvent()
@@ -223,6 +236,8 @@ class WindowUiTests(unittest.TestCase):
                 self.assertEqual(win2._idle_spin.value(), 25)
                 self.assertEqual(win2._interval_spin.value(), 12)
                 self.assertEqual(win2._radius_spin.value(), 42)
+                self.assertEqual(win2._theme_key, "rose")
+                self.assertTrue(win2._swatch_btns["rose"].property("selected"))
             finally:
                 win2.quit_app()
 
@@ -426,6 +441,49 @@ class WindowUiTests(unittest.TestCase):
                     self.assertFalse(win._session_locked)
                 finally:
                     self._qt_app.removeNativeEventFilter(event_filter)
+            finally:
+                win.quit_app()
+
+    def test_taskbar_and_tray_state_icons(self) -> None:
+        from PyQt6.QtCore import QSize
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            infmouse_app, win = self._make_window(settings_path)
+            try:
+                icon_watching = infmouse_app.make_tray_icon(MoverState.WATCHING)
+                self.assertEqual(
+                    [(s.width(), s.height()) for s in icon_watching.availableSizes()],
+                    [(16, 16), (20, 20), (24, 24), (32, 32), (48, 48), (64, 64)],
+                )
+                self.assertNotEqual(
+                    infmouse_app.make_taskbar_overlay_image(MoverState.ACTIVE).constBits().asstring(16 * 16 * 4),
+                    infmouse_app.make_taskbar_overlay_image(MoverState.WATCHING).constBits().asstring(16 * 16 * 4),
+                )
+                self.assertGreater(win_input.register_window_message("TaskbarButtonCreated"), 0)
+
+                with mock.patch.object(win._taskbar_overlay, "set_overlay_icon", return_value=True) as overlay_mock:
+                    win._tracker.state = MoverState.ACTIVE
+                    win._refresh_ui(idle_ms=0)
+                    overlay_mock.assert_called_once()
+                    _, hicon_active, desc_active = overlay_mock.call_args.args
+                    self.assertNotEqual(hicon_active, 0)
+                    self.assertIn("active", desc_active.lower())
+                    win_input.destroy_icon(hicon_active)
+
+                    self.assertEqual(
+                        self._qt_app.windowIcon().pixmap(QSize(32, 32)).cacheKey(),
+                        win.windowIcon().pixmap(QSize(32, 32)).cacheKey(),
+                    )
+
+                    win.show()
+                    self._qt_app.processEvents()
+                    self.assertGreaterEqual(overlay_mock.call_count, 2)
+                    win_input.destroy_icon(overlay_mock.call_args.args[1])
+
+                    win.on_taskbar_created()
+                    self.assertGreaterEqual(overlay_mock.call_count, 3)
+                    win_input.destroy_icon(overlay_mock.call_args.args[1])
             finally:
                 win.quit_app()
 

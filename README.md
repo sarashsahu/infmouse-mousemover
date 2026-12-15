@@ -35,11 +35,11 @@ pythonw app.py --minimized
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --name InfMouse app.py
+pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file version_info.txt --name InfMouse app.py
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-This creates `dist\InfMouse.exe` and the setup wizard `dist\InfMouseSetup.exe` (Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates `dist\InfMouse.exe` (v2.0) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 
@@ -51,8 +51,10 @@ This creates `dist\InfMouse.exe` and the setup wizard `dist\InfMouseSetup.exe` (
 | **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating (`Auto` mode) | `15 s` |
 | **Interval** (`Tune`) | `2–300 s` base cadence (`±35%` jitter) | `8 s` |
 | **Circle radius** (`Tune`) | `8–150 px` loop radius (`Gentle Move` mode) | `28 px` |
+| **Color / Theme** (Footer & `Tune`) | `Prism` (animated rainbow), `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet` | `Prism` |
 | **Hotkey chip** (bottom-left) | Cycle `HOTKEY_PRESETS` (or retry if `No hotkey`) | `Ctrl + Alt + M` |
 | **Start with Windows** (`Tune` / Tray) | Register/remove `HKCU\...\Run` entry (`--minimized`) | `On` for `.exe` |
+| **Feedback ↗** (`Tune`) | Open `mailto:sarashsahu.me@gmail.com` for improvements | `v2.0 · © 2026 sarashsahu` |
 | **Tray / Close button** | Minimize to system tray (`Quit` exits completely) | — |
 
 Settings are saved automatically via `QSettings("InfMouse", "InfMouse")` (Windows Registry under `HKCU\Software\InfMouse\InfMouse`).
@@ -139,8 +141,8 @@ set_keep_awake(False)
 - `motion.py` — Cubic Bezier path generator, `pick_natural_target`, and `IdleStateTracker`
 - `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
-- `installer.iss` — Inno Setup 6 script producing `dist\InfMouseSetup.exe`
-- `assets/logo.png` / `InfMouse.ico` — Minimalist app logo and multi-resolution Windows icon
+- `installer.iss` / `version_info.txt` — Dark-themed Inno Setup 6 installer (`InfMouseSetup.exe`) and Windows PE version metadata
+- `assets/logo.png`, `assets/wizard_banner.png`, `InfMouse.ico` — Circular logo, dark setup banner, and multi-resolution Windows icon
 - `requirements.txt` — Python dependencies (`PyQt6`)
 
 ## Troubleshooting
@@ -153,3 +155,7 @@ set_keep_awake(False)
 ```powershell
 python -m unittest -v
 ```
+
+## Author & Feedback
+
+Copyright © 2026 **sarashsahu** — suggestions and improvements: [sarashsahu.me@gmail.com](mailto:sarashsahu.me@gmail.com)

@@ -6,10 +6,13 @@ import ctypes
 from ctypes import wintypes
 import os
 import sys
+import uuid
 import winreg
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+ole32 = ctypes.OleDLL("ole32")
 wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
 
 INPUT_MOUSE = 0
@@ -121,6 +124,12 @@ user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wi
 user32.RegisterHotKey.restype = wintypes.BOOL
 user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.UnregisterHotKey.restype = wintypes.BOOL
+user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterWindowMessageW.restype = wintypes.UINT
+user32.DestroyIcon.argtypes = [wintypes.HICON]
+user32.DestroyIcon.restype = wintypes.BOOL
+shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [wintypes.LPCWSTR]
+shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
 kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
 kernel32.SetThreadExecutionState.restype = wintypes.DWORD
 wtsapi32.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
@@ -283,3 +292,113 @@ def set_autostart_enabled(
         return True
     except OSError:
         return False
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    @classmethod
+    def from_str(cls, text: str) -> "_GUID":
+        return cls.from_buffer_copy(uuid.UUID(text).bytes_le)
+
+
+_CLSID_TASKBAR_LIST = _GUID.from_str("56FDF344-FD6D-11d0-958A-006097C9A090")
+_IID_ITASKBAR_LIST3 = _GUID.from_str("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF")
+_CLSCTX_INPROC_SERVER = 1
+
+
+def set_app_user_model_id(app_id: str) -> bool:
+    """Bind process windows to an explicit Windows AppUserModelID before UI creation."""
+    try:
+        return shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except OSError:
+        return False
+
+
+def register_window_message(name: str) -> int:
+    """Register a Windows broadcast message ID such as TaskbarButtonCreated."""
+    return int(user32.RegisterWindowMessageW(name))
+
+
+def destroy_icon(hicon: int) -> None:
+    """Release a Win32 HICON handle safely."""
+    if hicon:
+        user32.DestroyIcon(wintypes.HICON(hicon))
+
+
+class TaskbarOverlay:
+    """Minimal COM wrapper around ITaskbarList3::SetOverlayIcon for live taskbar badges."""
+
+    def __init__(self) -> None:
+        self._ptr: ctypes.c_void_p | None = None
+        self._hr_init = None
+        self._set_overlay = None
+        self._release = None
+        self._ready = False
+        self._owned_hicon: int = 0
+
+    def _ensure_ready(self) -> bool:
+        if self._ready and self._ptr is not None:
+            return True
+        try:
+            ptr = ctypes.c_void_p()
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(_CLSID_TASKBAR_LIST),
+                None,
+                _CLSCTX_INPROC_SERVER,
+                ctypes.byref(_IID_ITASKBAR_LIST3),
+                ctypes.byref(ptr),
+            )
+            if hr != 0 or not ptr.value:
+                return False
+            vtbl = ctypes.cast(
+                ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            hr_init = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtbl[3])
+            set_overlay = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, wintypes.HWND, wintypes.HICON, wintypes.LPCWSTR
+            )(vtbl[18])
+            release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+            if hr_init(ptr) != 0:
+                release(ptr)
+                return False
+            self._ptr = ptr
+            self._hr_init = hr_init
+            self._set_overlay = set_overlay
+            self._release = release
+            self._ready = True
+            return True
+        except OSError:
+            return False
+
+    def set_overlay_icon(self, hwnd: int, hicon: int, description: str) -> bool:
+        """Apply an HICON overlay badge on hwnd's taskbar button; takes ownership of hicon."""
+        prev = self._owned_hicon
+        self._owned_hicon = int(hicon) if hicon else 0
+        ok = False
+        if hwnd and self._ensure_ready() and self._ptr is not None and self._set_overlay is not None:
+            try:
+                ok = self._set_overlay(self._ptr, wintypes.HWND(hwnd), wintypes.HICON(self._owned_hicon), description) == 0
+            except OSError:
+                ok = False
+        if prev and prev != self._owned_hicon:
+            destroy_icon(prev)
+        return ok
+
+    def dispose(self) -> None:
+        if self._owned_hicon:
+            destroy_icon(self._owned_hicon)
+            self._owned_hicon = 0
+        if self._ptr is not None and self._release is not None:
+            try:
+                self._release(self._ptr)
+            except OSError:
+                pass
+        self._ptr = None
+        self._ready = False
