@@ -31,14 +31,15 @@ To launch minimized to the system tray (also used by Windows startup):
 pythonw app.py --minimized
 ```
 
-### Build a standalone `.exe`
+### Build standalone `.exe` and Windows installer
 
 ```powershell
 pip install pyinstaller
 pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --name InfMouse app.py
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-The executable is created at `dist\InfMouse.exe`. On first launch, `InfMouse.exe` registers itself in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates `dist\InfMouse.exe` and the setup wizard `dist\InfMouseSetup.exe` (Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 
@@ -138,6 +139,7 @@ set_keep_awake(False)
 - `motion.py` — Cubic Bezier path generator, `pick_natural_target`, and `IdleStateTracker`
 - `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
+- `installer.iss` — Inno Setup 6 script producing `dist\InfMouseSetup.exe`
 - `assets/logo.png` / `InfMouse.ico` — Minimalist app logo and multi-resolution Windows icon
 - `requirements.txt` — Python dependencies (`PyQt6`)
 
