@@ -410,7 +410,7 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
             if (
                 msg.message == WM_WTSSESSION_CHANGE
                 and self._on_session_change is not None
-                and (self._hwnd is None or int(msg.hwnd) == self._hwnd)
+                and (self._hwnd is None or (msg.hWnd or 0) == self._hwnd)
             ):
                 if msg.wParam == WTS_SESSION_LOCK:
                     self._on_session_change(True)

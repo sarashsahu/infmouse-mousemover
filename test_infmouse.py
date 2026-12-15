@@ -399,6 +399,33 @@ class WindowUiTests(unittest.TestCase):
                     win.on_session_lock_changed(False)
                     self.assertEqual(win._tracker.state, MoverState.ACTIVE)
                     self.assertEqual(win._tracker.moves_done, 2)
+
+                # Native Win32 WM_WTSSESSION_CHANGE message through GlobalHotkeyFilter must not crash.
+                import ctypes.wintypes as wintypes
+
+                event_filter = infmouse_app.GlobalHotkeyFilter(
+                    win.toggle_pause,
+                    on_session_change=win.on_session_lock_changed,
+                    hwnd=win._hwnd,
+                )
+                self._qt_app.installNativeEventFilter(event_filter)
+                try:
+                    win_input.user32.SendMessageW(
+                        wintypes.HWND(win._hwnd),
+                        win_input.WM_WTSSESSION_CHANGE,
+                        win_input.WTS_SESSION_LOCK,
+                        0,
+                    )
+                    self.assertTrue(win._session_locked)
+                    win_input.user32.SendMessageW(
+                        wintypes.HWND(win._hwnd),
+                        win_input.WM_WTSSESSION_CHANGE,
+                        win_input.WTS_SESSION_UNLOCK,
+                        0,
+                    )
+                    self.assertFalse(win._session_locked)
+                finally:
+                    self._qt_app.removeNativeEventFilter(event_filter)
             finally:
                 win.quit_app()
 
