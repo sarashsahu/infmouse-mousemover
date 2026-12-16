@@ -30,11 +30,14 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
     QPushButton,
     QSpinBox,
+    QStyle,
+    QStyleOptionButton,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -141,40 +144,37 @@ def build_stylesheet(theme_key: str) -> str:
 
 APP_STYLESHEET_TEMPLATE = """
 QWidget#rootWindow {{
-    background-color: #0f1117;
-    color: #f8fafc;
+    background-color: #0e1015;
+    color: #f1f5f9;
     font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
     font-size: 13px;
 }}
+QPushButton {{
+    outline: none;
+}}
+QPushButton:focus {{
+    border-color: #525d75;
+}}
 QLabel#statusPill {{
-    background-color: #161922;
-    color: #94a3b8;
-    border: 1px solid #262b38;
+    background-color: #14171f;
+    color: #8b96aa;
+    border: 1px solid #232834;
     border-radius: 8px;
-    font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 10px;
 }}
 QLabel#statusPill[badgeState="active"] {{
     color: #34d399;
-    border-color: #1f4d3d;
-    background-color: #11221d;
 }}
 QLabel#statusPill[badgeState="watching"] {{
-    color: {pri};
-    border-color: #26384d;
-    background-color: #121a26;
+    color: #38bdf8;
 }}
 QLabel#statusPill[badgeState="manual"] {{
     color: #fbbf24;
-    border-color: #4d3917;
-    background-color: #211a10;
 }}
 QLabel#statusPill[badgeState="locked"] {{
     color: #fb7185;
-    border-color: #57202b;
-    background-color: #241317;
 }}
 QLabel#heroTitle {{
     color: #f8fafc;
@@ -182,123 +182,126 @@ QLabel#heroTitle {{
     font-weight: 600;
 }}
 QLabel#heroSub {{
-    color: #94a3b8;
+    color: #8b96aa;
     font-size: 12px;
 }}
 QPushButton#topPill, QPushButton#quitPill {{
-    background-color: #171a23;
+    background-color: #171b24;
     color: #cbd5e1;
-    border: 1px solid #282e3d;
-    border-bottom: 2px solid #090b0f;
+    border: 1px solid #262c3a;
     border-radius: 8px;
     font-size: 12px;
     font-weight: 500;
-    padding: 4px 12px;
+    padding: 0 12px;
 }}
 QPushButton#topPill:hover {{
-    color: #ffffff;
-    border-color: {pri};
+    color: #f8fafc;
+    border-color: #3a4358;
     background-color: #1f2430;
-}}
-QPushButton#topPill:pressed, QPushButton#quitPill:pressed {{
-    border-bottom: 1px solid #090b0f;
-    padding-top: 5px;
-    padding-bottom: 3px;
 }}
 QPushButton#quitPill:hover {{
     color: #fda4af;
-    border-color: #7f1d1d;
-    background-color: #29171c;
+    border-color: #5c2631;
+    background-color: #24161a;
+}}
+QPushButton#topPill:pressed, QPushButton#quitPill:pressed {{
+    background-color: #13161e;
 }}
 QFrame#modeSeg {{
-    background-color: #151821;
-    border: 1px solid #262b38;
-    border-radius: 12px;
+    background-color: #14171f;
+    border: 1px solid #232834;
+    border-radius: 10px;
 }}
 QPushButton#segBtn {{
-    background: transparent;
-    color: #94a3b8;
-    border: none;
-    border-radius: 8px;
+    background-color: transparent;
+    color: #8b96aa;
+    border: 1px solid transparent;
+    border-radius: 7px;
     font-weight: 500;
     font-size: 12px;
-    padding: 8px 12px;
+    padding: 0 12px;
 }}
 QPushButton#segBtn:hover {{
-    color: #f1f5f9;
+    color: #e2e8f0;
 }}
 QPushButton#segBtn[active="true"] {{
-    background: {seg_bg};
-    color: #ffffff;
+    background-color: #232937;
+    border: 1px solid #363f54;
+    color: #f8fafc;
     font-weight: 600;
 }}
 QPushButton#segBtn:disabled {{
     color: #475569;
 }}
 QPushButton#footerChip {{
-    background-color: #1b202b;
-    color: #e2e8f0;
-    border: 1px solid #32394c;
-    border-bottom: 3px solid #090b0f;
+    background-color: #171b24;
+    color: #cbd5e1;
+    border: 1px solid #262c3a;
     border-radius: 8px;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 11px;
-    font-weight: 600;
-    padding: 5px 12px 4px 12px;
+    font-weight: 500;
+    padding: 0 12px;
 }}
 QPushButton#footerChip:hover {{
-    border-color: {pri};
-    border-bottom-color: #090b0f;
-    background-color: #232938;
-    color: #ffffff;
+    border-color: #3a4358;
+    background-color: #1f2430;
+    color: #f8fafc;
 }}
 QPushButton#footerChip:pressed {{
-    border-bottom: 1px solid #090b0f;
-    padding-top: 7px;
-    padding-bottom: 4px;
+    background-color: #13161e;
 }}
 QPushButton#tuneBtn, QPushButton#themePill {{
-    background-color: #171a23;
+    background-color: #171b24;
     color: #cbd5e1;
-    border: 1px solid #282e3d;
+    border: 1px solid #262c3a;
     border-radius: 8px;
     font-size: 12px;
     font-weight: 500;
-    padding: 5px 10px;
+    padding: 0 12px;
+}}
+QPushButton#themePill {{
+    padding: 0;
 }}
 QPushButton#tuneBtn:hover, QPushButton#themePill:hover {{
-    color: #ffffff;
-    border-color: {pri};
+    color: #f8fafc;
+    border-color: #3a4358;
     background-color: #1f2430;
+}}
+QPushButton#tuneBtn:pressed, QPushButton#themePill:pressed {{
+    background-color: #13161e;
 }}
 QPushButton#swatchBtn {{
     background: transparent;
-    border: 2px solid transparent;
+    border: 1px solid transparent;
     border-radius: 11px;
-    padding: 1px;
+    padding: 0;
+}}
+QPushButton#swatchBtn:hover {{
+    border-color: #475569;
 }}
 QPushButton#swatchBtn[selected="true"] {{
-    border-color: #f8fafc;
-    background-color: #262b38;
+    border-color: #e2e8f0;
+    background-color: #232834;
 }}
 QFrame#tuneCard {{
-    background-color: #171a23;
-    border: 1px solid #262b38;
+    background-color: #14171f;
+    border: 1px solid #232834;
     border-radius: 12px;
 }}
 QLabel#tuneLabel {{
-    color: #94a3b8;
+    color: #8b96aa;
     font-size: 12px;
 }}
 QFrame#stepperBox {{
-    background-color: #1f2430;
-    border: 1px solid #2e3445;
+    background-color: #1a1e28;
+    border: 1px solid #282f3e;
     border-radius: 8px;
 }}
 QSpinBox#stepperInput {{
     background: transparent;
     border: none;
-    color: #f8fafc;
+    color: #f1f5f9;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 12px;
 }}
@@ -307,23 +310,23 @@ QPushButton#stepperBtn {{
     border: none;
     border-radius: 6px;
     margin: 2px;
-    color: #94a3b8;
+    color: #8b96aa;
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 500;
     min-width: 24px;
     max-width: 24px;
 }}
 QPushButton#stepperBtn:hover {{
-    background-color: #2e3547;
+    background-color: #262c3b;
     color: #f8fafc;
 }}
 QSpinBox#stepperInput:disabled, QPushButton#stepperBtn:disabled {{
     color: #475569;
 }}
 QMenu {{
-    background-color: #171a23;
-    color: #f8fafc;
-    border: 1px solid #2e3445;
+    background-color: #14171f;
+    color: #f1f5f9;
+    border: 1px solid #282f3e;
     padding: 4px;
 }}
 QMenu::item {{
@@ -331,14 +334,14 @@ QMenu::item {{
     border-radius: 6px;
 }}
 QMenu::item:selected {{
-    background-color: #272d3d;
+    background-color: #232834;
 }}
 QMenu::item:disabled {{
     color: #64748b;
 }}
 QMenu::separator {{
     height: 1px;
-    background-color: #262b38;
+    background-color: #232834;
     margin: 4px 6px;
 }}
 QCheckBox#tuneCheck {{
@@ -346,19 +349,8 @@ QCheckBox#tuneCheck {{
     font-size: 12px;
     spacing: 8px;
 }}
-QCheckBox#tuneCheck::indicator {{
-    width: 16px;
-    height: 16px;
-    border-radius: 5px;
-    border: 1px solid #3a4054;
-    background-color: #1f2430;
-}}
-QCheckBox#tuneCheck::indicator:checked {{
-    border-color: {chk};
-    background-color: {chk};
-}}
 QFrame#tuneDivider {{
-    background-color: #262b38;
+    background-color: #232834;
     min-height: 1px;
     max-height: 1px;
 }}
@@ -367,18 +359,18 @@ QLabel#aboutLabel {{
     font-size: 11px;
 }}
 QPushButton#feedbackBtn {{
-    background-color: #1f2430;
-    color: {pri};
-    border: 1px solid #2e3445;
-    border-radius: 6px;
+    background-color: #171b24;
+    color: #cbd5e1;
+    border: 1px solid #262c3a;
+    border-radius: 8px;
     font-size: 11px;
-    font-weight: 600;
-    padding: 3px 9px;
+    font-weight: 500;
+    padding: 0 10px;
 }}
 QPushButton#feedbackBtn:hover {{
-    border-color: {pri};
-    background-color: #272d3d;
-    color: #ffffff;
+    border-color: #3a4358;
+    background-color: #1f2430;
+    color: #f8fafc;
 }}
 """
 
@@ -605,13 +597,47 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
         return False, 0
 
 
+class CleanCheckBox(QCheckBox):
+    """Checkbox rendering a crisp rounded box and stroke checkmark without platform artifacts."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        style = self.style()
+        box = style.subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        label_rect = style.subElementRect(QStyle.SubElement.SE_CheckBoxContents, opt, self)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rx = QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self.isChecked():
+            p.setPen(QPen(QColor("#e2e8f0"), 1.0))
+            p.setBrush(QColor("#e2e8f0"))
+            p.drawRoundedRect(rx, 4.5, 4.5)
+            p.setPen(QPen(QColor("#0e1015"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            cx, cy, s = rx.center().x(), rx.center().y(), rx.width()
+            check = QPainterPath()
+            check.moveTo(cx - s * 0.24, cy + s * 0.02)
+            check.lineTo(cx - s * 0.05, cy + s * 0.21)
+            check.lineTo(cx + s * 0.27, cy - s * 0.17)
+            p.drawPath(check)
+        else:
+            p.setPen(QPen(QColor("#3a4358" if self.underMouse() else "#2a3140"), 1.0))
+            p.setBrush(QColor("#1a1e28"))
+            p.drawRoundedRect(rx, 4.5, 4.5)
+
+        p.setPen(QColor("#cbd5e1"))
+        p.drawText(label_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), self.text())
+
+
 class StepperSpin(QFrame):
     """Compact pill stepper wrapping a buttonless QSpinBox."""
 
     def __init__(self, minimum: int, maximum: int, value: int, suffix: str) -> None:
         super().__init__()
         self.setObjectName("stepperBox")
-        self.setFixedHeight(30)
+        self.setFixedHeight(32)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 0, 2, 0)
@@ -621,6 +647,8 @@ class StepperSpin(QFrame):
         self._minus.setObjectName("stepperBtn")
         self._minus.setCursor(Qt.CursorShape.PointingHandCursor)
         self._minus.setAutoRepeat(True)
+        self._minus.setAutoDefault(False)
+        self._minus.setDefault(False)
         self._minus.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self._spin = QSpinBox()
@@ -637,6 +665,8 @@ class StepperSpin(QFrame):
         self._plus.setObjectName("stepperBtn")
         self._plus.setCursor(Qt.CursorShape.PointingHandCursor)
         self._plus.setAutoRepeat(True)
+        self._plus.setAutoDefault(False)
+        self._plus.setDefault(False)
         self._plus.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self._minus.clicked.connect(self._spin.stepDown)
@@ -829,9 +859,9 @@ class MouseHeroButton(QPushButton):
 
         # Subtle prism halo when ACTIVE in vibrant themes.
         if self._state == MoverState.ACTIVE and (is_rainbow or use_theme_grad):
-            halo_pen = QPen(ring_brush, 11.0 + self._bounce * 4.0)
+            halo_pen = QPen(ring_brush, 9.0 + self._bounce * 3.0)
             painter.save()
-            painter.setOpacity(0.18 + self._bounce * 0.18)
+            painter.setOpacity(0.11 + self._bounce * 0.14)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(halo_pen)
             painter.drawEllipse(QPointF(cx, cy), ring_r, ring_r)
@@ -926,7 +956,7 @@ class InfMouseWindow(QWidget):
         super().__init__()
         self.setObjectName("rootWindow")
         self.setWindowTitle("InfMouse")
-        self.setFixedWidth(316)
+        self.setFixedWidth(320)
 
         self._settings = settings if settings is not None else QSettings("InfMouse", "InfMouse")
         self._startup_subkey = startup_subkey
@@ -970,16 +1000,22 @@ class InfMouseWindow(QWidget):
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(12)
 
-        # Hardware status readout + tactile top actions
+        # Quiet header: compact status readout + aligned utility buttons
         top_bar = QHBoxLayout()
         top_bar.setSpacing(8)
-        self._status_pill = QLabel("● WATCHING")
+        self._status_pill = QLabel("● Watching")
         self._status_pill.setObjectName("statusPill")
+        self._status_pill.setFixedHeight(28)
+        self._status_pill.setMinimumWidth(92)
         top_bar.addWidget(self._status_pill)
         top_bar.addStretch(1)
 
         hide_btn = QPushButton("Tray")
         hide_btn.setObjectName("topPill")
+        hide_btn.setFixedSize(56, 28)
+        hide_btn.setAutoDefault(False)
+        hide_btn.setDefault(False)
+        hide_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         hide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         hide_btn.setToolTip("Minimize to system tray")
         hide_btn.clicked.connect(self.hide)
@@ -987,6 +1023,10 @@ class InfMouseWindow(QWidget):
 
         quit_btn = QPushButton("Quit")
         quit_btn.setObjectName("quitPill")
+        quit_btn.setFixedSize(56, 28)
+        quit_btn.setAutoDefault(False)
+        quit_btn.setDefault(False)
+        quit_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         quit_btn.clicked.connect(self.quit_app)
         top_bar.addWidget(quit_btn)
@@ -994,12 +1034,13 @@ class InfMouseWindow(QWidget):
 
         # Playful interactive hero centerpiece
         hero_box = QVBoxLayout()
-        hero_box.setSpacing(8)
+        hero_box.setSpacing(4)
         hero_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._hero_btn = MouseHeroButton()
         self._hero_btn.clicked.connect(self.toggle_pause)
         hero_box.addWidget(self._hero_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        hero_box.addSpacing(4)
 
         self._hero_title = QLabel("Watching")
         self._hero_title.setObjectName("heroTitle")
@@ -1012,14 +1053,16 @@ class InfMouseWindow(QWidget):
         hero_box.addWidget(self._hero_sub)
         root.addLayout(hero_box)
 
-        # Clean 2-pill mode toggles (motion style + trigger mode)
+        # Clean 2-pill mode toggles grouped closely together
+        seg_group = QVBoxLayout()
+        seg_group.setSpacing(8)
         self._still_btn, self._move_btn, mode_frame = self._make_seg_pair(
             "Keep Still",
             "Gentle Move",
             lambda: self._set_mode(True),
             lambda: self._set_mode(False),
         )
-        root.addWidget(mode_frame)
+        seg_group.addWidget(mode_frame)
 
         self._auto_btn, self._manual_btn, trigger_frame = self._make_seg_pair(
             "Auto",
@@ -1027,57 +1070,53 @@ class InfMouseWindow(QWidget):
             lambda: self._set_trigger_mode(False),
             lambda: self._set_trigger_mode(True),
         )
-        root.addWidget(trigger_frame)
+        seg_group.addWidget(trigger_frame)
+        root.addLayout(seg_group)
 
-        # Optional collapsible timing drawer (hidden by default to stay uncluttered)
+        # Collapsible tuning drawer aligned on a 2-column 4px grid
         self._tune_card = QFrame()
         self._tune_card.setObjectName("tuneCard")
         tune_root = QVBoxLayout(self._tune_card)
-        tune_root.setContentsMargins(10, 10, 10, 10)
-        tune_root.setSpacing(10)
+        tune_root.setContentsMargins(12, 12, 12, 12)
+        tune_root.setSpacing(12)
 
-        tune_layout = QHBoxLayout()
-        tune_layout.setSpacing(10)
+        tune_grid = QGridLayout()
+        tune_grid.setHorizontalSpacing(12)
+        tune_grid.setVerticalSpacing(4)
+        tune_grid.setColumnStretch(0, 1)
+        tune_grid.setColumnStretch(1, 1)
 
-        col_wait = QVBoxLayout()
-        col_wait.setSpacing(4)
         lbl_wait = QLabel("Idle wait")
         lbl_wait.setObjectName("tuneLabel")
         self._idle_spin = StepperSpin(3, 600, 15, " s")
-        col_wait.addWidget(lbl_wait)
-        col_wait.addWidget(self._idle_spin)
+        tune_grid.addWidget(lbl_wait, 0, 0)
+        tune_grid.addWidget(self._idle_spin, 1, 0)
 
-        col_int = QVBoxLayout()
-        col_int.setSpacing(4)
         lbl_int = QLabel("Interval")
         lbl_int.setObjectName("tuneLabel")
         self._interval_spin = StepperSpin(2, 300, 8, " s")
-        col_int.addWidget(lbl_int)
-        col_int.addWidget(self._interval_spin)
+        tune_grid.addWidget(lbl_int, 0, 1)
+        tune_grid.addWidget(self._interval_spin, 1, 1)
 
-        tune_layout.addLayout(col_wait, 1)
-        tune_layout.addLayout(col_int, 1)
-        tune_root.addLayout(tune_layout)
-
-        radius_row = QHBoxLayout()
-        radius_row.setSpacing(10)
         lbl_radius = QLabel("Circle radius")
         lbl_radius.setObjectName("tuneLabel")
         self._radius_spin = StepperSpin(8, 150, 28, " px")
-        self._radius_spin.setFixedWidth(122)
-        radius_row.addWidget(lbl_radius, 1)
-        radius_row.addWidget(self._radius_spin)
-        tune_root.addLayout(radius_row)
+        tune_grid.setRowMinimumHeight(2, 6)
+        tune_grid.addWidget(lbl_radius, 3, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        tune_grid.addWidget(self._radius_spin, 3, 1)
+        tune_root.addLayout(tune_grid)
 
-        self._startup_chk = QCheckBox("Start with Windows")
+        self._startup_chk = CleanCheckBox("Start with Windows")
         self._startup_chk.setObjectName("tuneCheck")
+        self._startup_chk.setFixedHeight(20)
+        self._startup_chk.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._startup_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         self._startup_chk.clicked.connect(self._set_autostart)
         tune_root.addWidget(self._startup_chk)
 
         theme_row = QHBoxLayout()
         theme_row.setSpacing(6)
-        lbl_theme = QLabel("Color")
+        lbl_theme = QLabel("Dial color")
         lbl_theme.setObjectName("tuneLabel")
         theme_row.addWidget(lbl_theme)
         theme_row.addStretch(1)
@@ -1086,7 +1125,10 @@ class InfMouseWindow(QWidget):
             swatch = QPushButton()
             swatch.setObjectName("swatchBtn")
             swatch.setFixedSize(22, 22)
-            swatch.setIcon(make_swatch_icon(key, 16))
+            swatch.setAutoDefault(False)
+            swatch.setDefault(False)
+            swatch.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            swatch.setIcon(make_swatch_icon(key, 14))
             swatch.setCursor(Qt.CursorShape.PointingHandCursor)
             swatch.setToolTip(label)
             swatch.clicked.connect(lambda _checked=False, k=key: self._set_theme(k))
@@ -1107,6 +1149,10 @@ class InfMouseWindow(QWidget):
 
         self._feedback_btn = QPushButton("Feedback ↗")
         self._feedback_btn.setObjectName("feedbackBtn")
+        self._feedback_btn.setFixedHeight(28)
+        self._feedback_btn.setAutoDefault(False)
+        self._feedback_btn.setDefault(False)
+        self._feedback_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._feedback_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._feedback_btn.setToolTip(f"mailto:{FEEDBACK_EMAIL}")
         self._feedback_btn.clicked.connect(self._open_feedback)
@@ -1116,11 +1162,15 @@ class InfMouseWindow(QWidget):
         self._tune_card.hide()
         root.addWidget(self._tune_card)
 
-        # Quiet footer: mechanical hotkey keycap + quick color cycler + Tune toggle
+        # Quiet footer: aligned 32px utility controls
         footer = QHBoxLayout()
-        footer.setSpacing(6)
+        footer.setSpacing(8)
         self._hotkey_btn = QPushButton("Ctrl + Alt + M")
         self._hotkey_btn.setObjectName("footerChip")
+        self._hotkey_btn.setFixedHeight(32)
+        self._hotkey_btn.setAutoDefault(False)
+        self._hotkey_btn.setDefault(False)
+        self._hotkey_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._hotkey_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hotkey_btn.setToolTip("Global pause/resume hotkey (click to switch)")
         self._hotkey_btn.clicked.connect(self._cycle_hotkey)
@@ -1130,13 +1180,20 @@ class InfMouseWindow(QWidget):
 
         self._theme_btn = QPushButton()
         self._theme_btn.setObjectName("themePill")
-        self._theme_btn.setFixedSize(28, 28)
+        self._theme_btn.setFixedSize(32, 32)
+        self._theme_btn.setAutoDefault(False)
+        self._theme_btn.setDefault(False)
+        self._theme_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._theme_btn.clicked.connect(self._cycle_theme)
         footer.addWidget(self._theme_btn)
 
         self._tune_btn = QPushButton("Tune ▾")
         self._tune_btn.setObjectName("tuneBtn")
+        self._tune_btn.setFixedHeight(32)
+        self._tune_btn.setAutoDefault(False)
+        self._tune_btn.setDefault(False)
+        self._tune_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._tune_btn.clicked.connect(self._toggle_tune)
         footer.addWidget(self._tune_btn)
@@ -1191,6 +1248,7 @@ class InfMouseWindow(QWidget):
     def _make_seg_pair(self, left_text: str, right_text: str, on_left, on_right):
         frame = QFrame()
         frame.setObjectName("modeSeg")
+        frame.setFixedHeight(36)
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(3, 3, 3, 3)
         layout.setSpacing(4)
@@ -1198,6 +1256,10 @@ class InfMouseWindow(QWidget):
         for label, handler in ((left_text, on_left), (right_text, on_right)):
             btn = QPushButton(label)
             btn.setObjectName("segBtn")
+            btn.setFixedHeight(28)
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(handler)
             layout.addWidget(btn, 1)
@@ -1233,7 +1295,7 @@ class InfMouseWindow(QWidget):
     def _apply_theme_ui(self) -> None:
         self.setStyleSheet(build_stylesheet(self._theme_key))
         label = THEME_PRESETS[self._theme_key][0]
-        self._theme_btn.setIcon(make_swatch_icon(self._theme_key, 16))
+        self._theme_btn.setIcon(make_swatch_icon(self._theme_key, 14))
         self._theme_btn.setToolTip(f"Color: {label} (click to switch)")
         for key, btn in self._swatch_btns.items():
             selected = key == self._theme_key
@@ -1529,7 +1591,7 @@ class InfMouseWindow(QWidget):
             self._hero_sub.setText("Stopped until you unlock")
             tray_state = "Locked"
             toggle_text = "Locked"
-            badge_key, badge_text, dial_accent = "locked", "● LOCKED", "#fb7185"
+            badge_key, badge_text, dial_accent = "locked", "● Locked", "#fb7185"
         elif state == MoverState.ACTIVE:
             idle_ratio = 1.0
             self._hero_title.setText("Keeping PC awake")
@@ -1545,7 +1607,7 @@ class InfMouseWindow(QWidget):
                 self._hero_sub.setText(f"{moves} {unit} · next in {rem_s}s")
                 tray_state = f"Active{mode_suffix}"
             toggle_text = "Stop" if self._tracker.manual_mode else "Pause"
-            badge_key, badge_text, dial_accent = "active", "● AWAKE", "#34d399"
+            badge_key, badge_text, dial_accent = "active", "● Awake", "#34d399"
         elif state == MoverState.WATCHING:
             idle_ratio = min(1.0, idle_ms / max(1, wait_s * 1000))
             rem_wait = max(0, wait_s - idle_ms // 1000)
@@ -1553,21 +1615,21 @@ class InfMouseWindow(QWidget):
             self._hero_sub.setText(f"Starts in {rem_wait}s · tap orb to pause")
             tray_state = "Watching"
             toggle_text = "Pause"
-            badge_key, badge_text, dial_accent = "watching", "● WATCHING", "#38bdf8"
+            badge_key, badge_text, dial_accent = "watching", "● Watching", "#38bdf8"
         elif self._tracker.manual_mode:
             idle_ratio = 0.0
             self._hero_title.setText("Manual standby")
             self._hero_sub.setText("Tap orb or press hotkey to start")
             tray_state = "Manual standby"
             toggle_text = "Start"
-            badge_key, badge_text, dial_accent = "manual", "● MANUAL", "#f59e0b"
+            badge_key, badge_text, dial_accent = "manual", "● Manual", "#f59e0b"
         else:
             idle_ratio = 0.0
             self._hero_title.setText("Sleeping")
             self._hero_sub.setText("Tap orb or press hotkey to wake")
             tray_state = "Paused"
             toggle_text = "Resume"
-            badge_key, badge_text, dial_accent = "paused", "● PAUSED", "#64748b"
+            badge_key, badge_text, dial_accent = "paused", "● Paused", "#64748b"
 
         self._hero_btn.set_status(
             state,
@@ -1581,7 +1643,9 @@ class InfMouseWindow(QWidget):
             self._status_pill.setProperty("badgeState", badge_key)
             self._status_pill.style().unpolish(self._status_pill)
             self._status_pill.style().polish(self._status_pill)
-        self._status_pill.setText(badge_text)
+        if self._status_pill.text() != badge_text:
+            self._status_pill.setText(badge_text)
+            self._status_pill.updateGeometry()
 
         # Re-polish segmented buttons when active property changes.
         manual = self._tracker.manual_mode
