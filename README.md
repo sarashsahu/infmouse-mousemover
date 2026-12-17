@@ -12,7 +12,8 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 - **Global hotkey** — Pause or resume from anywhere using `Ctrl + Alt + M`, `Ctrl + Shift + M`, `Ctrl + Alt + P`, or `Ctrl + Shift + Space` (persists your choice; falls back cleanly to `No hotkey` if all presets are occupied).
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
 - **Lock-screen pause & auto-resume** — Subscribes to Windows session notifications (`WM_WTSSESSION_CHANGE`); stops immediately when the PC locks (`WTS_SESSION_LOCK`) and resumes your previous active/watching state as soon as you unlock (`WTS_SESSION_UNLOCK`).
-- **System tray, persistence & single instance** — Remembers mode, timings, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
+- **Live taskbar & tray status icons** — Updates both the system tray icon and Windows taskbar button (via explicit `AppUserModelID`, multi-DPI `16–64 px` icons, and `ITaskbarList3` overlay badges): sky-blue ring while **Watching**, bright emerald green while **Awake**, and muted slate while **Paused**, plus a custom dial with **6 dial colors** (`Prism`, `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet`).
+- **System tray, persistence & single instance** — Remembers mode, timings, dial color, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
 
 ## Quick Start
 
@@ -51,7 +52,7 @@ This creates `dist\InfMouse.exe` (v2.0) and the dark-themed setup wizard `dist\I
 | **Idle wait** (`Tune`) | `3–600 s` of inactivity before activating (`Auto` mode) | `15 s` |
 | **Interval** (`Tune`) | `2–300 s` base cadence (`±35%` jitter) | `8 s` |
 | **Circle radius** (`Tune`) | `8–150 px` loop radius (`Gentle Move` mode) | `28 px` |
-| **Color / Theme** (Footer & `Tune`) | `Prism` (animated rainbow), `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet` | `Prism` |
+| **Dial color** (Footer & `Tune`) | `Prism` (animated rainbow), `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet` | `Prism` |
 | **Hotkey chip** (bottom-left) | Cycle `HOTKEY_PRESETS` (or retry if `No hotkey`) | `Ctrl + Alt + M` |
 | **Start with Windows** (`Tune` / Tray) | Register/remove `HKCU\...\Run` entry (`--minimized`) | `On` for `.exe` |
 | **Feedback ↗** (`Tune`) | Open `mailto:sarashsahu.me@gmail.com` for improvements | `v2.0 · © 2026 sarashsahu` |
@@ -137,12 +138,13 @@ set_keep_awake(False)
 
 ## Project Structure
 
-- `app.py` — PyQt6 window, `MouseHeroButton` orb, system tray icon, `QSettings` persistence, single-instance IPC, and `WM_HOTKEY` filter
-- `motion.py` — Cubic Bezier path generator, `pick_natural_target`, and `IdleStateTracker`
-- `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`)
+- `app.py` — PyQt6 window, `MouseHeroButton` dial, live taskbar & tray icons, `CleanCheckBox`, `QSettings` persistence, single-instance IPC, and native Win32 hotkey/session/taskbar filter
+- `motion.py` — Smoothstep circular (`generate_circle_path`) & cubic Bezier path generators, `pick_natural_target`, and `IdleStateTracker`
+- `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`, `WTSRegisterSessionNotification`, and `ITaskbarList3` `TaskbarOverlay`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
 - `installer.iss` / `version_info.txt` — Dark-themed Inno Setup 6 installer (`InfMouseSetup.exe`) and Windows PE version metadata
 - `assets/logo.png`, `assets/wizard_banner.png`, `InfMouse.ico` — Circular logo, dark setup banner, and multi-resolution Windows icon
+- `RELEASE_NOTES.md` — Changelog and release highlights for InfMouse v2.0
 - `requirements.txt` — Python dependencies (`PyQt6`)
 
 ## Troubleshooting
@@ -155,6 +157,10 @@ set_keep_awake(False)
 ```powershell
 python -m unittest -v
 ```
+
+## Release Notes
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
 
 ## Author & Feedback
 
