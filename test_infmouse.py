@@ -162,7 +162,7 @@ class WindowUiTests(unittest.TestCase):
     def test_window_widgets_and_state_rendering(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             settings_path = os.path.join(tmpdir, "infmouse.ini")
-            _, window = self._make_window(settings_path)
+            infmouse_app, window = self._make_window(settings_path)
             try:
                 self.assertTrue(window._is_still_mode())
                 self.assertFalse(window.windowIcon().isNull())
@@ -196,7 +196,7 @@ class WindowUiTests(unittest.TestCase):
                 window._hero_btn.click()
                 self.assertEqual(window._hero_title.text(), "Sleeping")
 
-                self.assertIn("v2.0", window._about_label.text())
+                self.assertIn(f"v{infmouse_app.APP_VERSION}", window._about_label.text())
                 self.assertIn("sarashsahu", window._about_label.text())
                 with mock.patch("PyQt6.QtGui.QDesktopServices.openUrl") as open_url:
                     window._feedback_btn.click()

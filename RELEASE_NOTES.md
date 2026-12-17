@@ -1,5 +1,20 @@
 # Release Notes
 
+## InfMouse v2.1 (2026-12-17)
+
+### Highlights
+
+- **Automated GitHub Releases CI (`.github/workflows/release.yml`)**
+  - Pushing a new version bump (`APP_VERSION`) to `main` automatically runs `python -m unittest -v`, builds `InfMouse.exe` & `InfMouseSetup.exe`, and publishes the GitHub Release (`v<version>`) with both `.exe` assets attached.
+- **Emblem & Update Notification Polish (`app.py`, `assets/logo.png`)**
+  - Includes the `45°`-tilted pointer chevron below the woven infinity emblem and delivers direct-from-GitHub update pop-ups to installed `v2.0` users.
+
+### Verification
+
+- Automated test suite: `16` tests passing via `python -m unittest -v`.
+
+---
+
 ## InfMouse v2.0 (2026-12-17)
 
 ### Highlights

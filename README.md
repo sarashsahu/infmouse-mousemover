@@ -6,7 +6,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Release Notes
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, GitHub release update pop-up, and clean-upgrade dark installer).
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.1** & **v2.0** changelog (automated GitHub release CI, dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, GitHub release update pop-up, and clean-upgrade dark installer).
 
 ## Features
 
@@ -45,7 +45,7 @@ pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file 
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-This creates `dist\InfMouse.exe` (v2.0) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates `dist\InfMouse.exe` (v2.1) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 

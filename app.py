@@ -78,7 +78,7 @@ from win_input import (
     unregister_session_notification,
 )
 
-APP_VERSION = "2.0"
+APP_VERSION = "2.1"
 APP_AUTHOR = "sarashsahu"
 FEEDBACK_EMAIL = "sarashsahu.me@gmail.com"
 GITHUB_REPO = "sarashsahu/infmouse-mousemover"
