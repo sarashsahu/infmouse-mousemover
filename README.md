@@ -6,7 +6,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Release Notes
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.3** changelog (optimized smaller build, upgraded update pop-up with clean release notes & live speed, sculpted `-45°` cursor emblem, in-app self-updater, automated GitHub release CI, and dark graphite UI).
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.4** changelog (fixed in-app silent self-update handoff & relaunch, ~35% smaller optimized build, upgraded update pop-up, sculpted `-45°` cursor emblem, automated GitHub release CI, and dark graphite UI).
 
 ## Features
 
@@ -45,7 +45,7 @@ python build_exe.py
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-This creates the size-optimized `dist\InfMouse.exe` (v2.3) and dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates the size-optimized `dist\InfMouse.exe` (v2.4) and dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 

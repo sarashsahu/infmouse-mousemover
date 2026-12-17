@@ -84,7 +84,7 @@ from win_input import (
     unregister_session_notification,
 )
 
-APP_VERSION = "2.3"
+APP_VERSION = "2.4"
 APP_AUTHOR = "sarashsahu"
 FEEDBACK_EMAIL = "sarashsahu.me@gmail.com"
 GITHUB_REPO = "sarashsahu/infmouse-mousemover"
@@ -683,24 +683,25 @@ def get_installed_relaunch_exe() -> str:
 
 def launch_silent_update(installer_path: str, relaunch_exe: str) -> None:
     """Run downloaded setup silently in a detached helper and relaunch InfMouse."""
-    env = os.environ.copy()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEI", "_PYI"))}
     env["INFMOUSE_SETUP_EXE"] = os.path.abspath(installer_path)
     env["INFMOUSE_RELAUNCH_EXE"] = os.path.abspath(relaunch_exe) if relaunch_exe else ""
     script = (
+        "Start-Sleep -Milliseconds 500; "
         "$p = Start-Process -FilePath $env:INFMOUSE_SETUP_EXE "
         "-ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru; "
         "if ($p.ExitCode -eq 0 -and $env:INFMOUSE_RELAUNCH_EXE -and (Test-Path $env:INFMOUSE_RELAUNCH_EXE)) "
         "{ Start-Process -FilePath $env:INFMOUSE_RELAUNCH_EXE }; "
         "Remove-Item -LiteralPath $env:INFMOUSE_SETUP_EXE -Force -ErrorAction SilentlyContinue"
     )
-    flags = (
-        getattr(subprocess, "DETACHED_PROCESS", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    )
+    # Never combine DETACHED_PROCESS with CREATE_NO_WINDOW on Windows GUI apps (drops console/script execution).
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
-        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+        ["powershell.exe", "-NoProfile", "-Command", script],
         env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         creationflags=flags,
         close_fds=True,
     )

@@ -576,6 +576,21 @@ class WindowUiTests(unittest.TestCase):
                         infmouse_app.download_release_installer(rel, dest_dir=tmpdir)
                 self.assertFalse(os.path.exists(downloaded + ".part"))
 
+                # launch_silent_update avoids DETACHED_PROCESS+CREATE_NO_WINDOW conflict and strips _MEI env.
+                import subprocess
+
+                with mock.patch.dict(os.environ, {"_MEIPASS2": "C:\\Temp\\_MEI123", "_PYI_ARCHIVE_FILE": "x"}, clear=False), \
+                     mock.patch.object(infmouse_app.subprocess, "Popen") as popen_mock:
+                    infmouse_app.launch_silent_update(downloaded, "C:\\Apps\\InfMouse\\InfMouse.exe")
+                popen_mock.assert_called_once()
+                pop_kwargs = popen_mock.call_args.kwargs
+                self.assertEqual(pop_kwargs["stdin"], subprocess.DEVNULL)
+                self.assertEqual(pop_kwargs["stdout"], subprocess.DEVNULL)
+                self.assertEqual(pop_kwargs["stderr"], subprocess.DEVNULL)
+                self.assertEqual(pop_kwargs["creationflags"] & subprocess.DETACHED_PROCESS, 0)
+                self.assertNotIn("_MEIPASS2", pop_kwargs["env"])
+                self.assertNotIn("_PYI_ARCHIVE_FILE", pop_kwargs["env"])
+
                 # In-app Update Now launches silent setup + relaunch cleanly.
                 win._on_update_check_ready(rel, False, False)
                 self.assertIsNotNone(win._update_dialog)

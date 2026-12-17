@@ -1,5 +1,18 @@
 # Release Notes
 
+## InfMouse v2.4 (2026-12-17)
+
+### Highlights
+
+- **Fixed In-App Silent Self-Update Execution (`app.py`)**
+  - Fixed a Windows GUI `CreateProcess` flag conflict (`DETACHED_PROCESS | CREATE_NO_WINDOW`) and stripped inherited PyInstaller `_MEI*`/`_PYI*` environment variables inside `launch_silent_update` so downloaded setups reliably install silently and relaunch InfMouse.
+
+### Verification
+
+- Automated test suite: `16` tests passing via `python -m unittest -v`.
+
+---
+
 ## InfMouse v2.3 (2026-12-17)
 
 ### Highlights
