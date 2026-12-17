@@ -6,7 +6,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Release Notes
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, GitHub release update pop-up, and clean-upgrade dark installer).
 
 ## Features
 

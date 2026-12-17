@@ -6,7 +6,7 @@
 
 - **Unslopped Dark Hardware UI (`app.py`)**
   - Replaced gradient chrome and uneven button borders with a quiet dark graphite interface (`#0e1015` / `#14171f` / `#171b24`), crisp `1px` hairlines, uniform `28px`/`32px` button heights, a 2-column aligned **Tune** grid, and a custom vector-checkmark `CleanCheckBox`.
-  - Updated the circular `MouseHeroButton` instrument dial with the woven-infinity emblem (`assets/logo.png`), 24 radial ticks, countdown ring, ping ripple feedback, and 6 selectable **Dial color** themes (`Prism`, `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet`).
+  - Updated the circular `MouseHeroButton` instrument dial and circular brand emblem (`assets/logo.png`, `InfMouse.ico` — woven infinity above a `45°`-tilted pointer chevron), 24 radial ticks, countdown ring, ping ripple feedback, and 6 selectable **Dial color** themes (`Prism`, `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet`).
 
 - **Live Windows Taskbar & Tray Status Icons (`app.py`, `win_input.py`)**
   - Added explicit `AppUserModelID` (`sarashsahu.InfMouse.App`), native multi-resolution icons (`16, 20, 24, 32, 48, 64 px`), and `ITaskbarList3::SetOverlayIcon` badges (`TaskbarOverlay`) so status stays visible on both the Windows taskbar button (including pinned shortcuts) and system tray:
@@ -31,4 +31,4 @@
 ### Verification
 
 - Verified clean silent upgrade installation (`InfMouseSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` → exit `0`).
-- Automated test suite: `15` tests passing via `python -m unittest -v`.
+- Automated test suite: `16` tests passing via `python -m unittest -v`.

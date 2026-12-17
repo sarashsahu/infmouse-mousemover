@@ -574,8 +574,8 @@ def _draw_woven_infinity_and_chevron(
     chevron: QColor,
     mask_fill: QColor | None = None,
 ) -> None:
-    """Draw the woven infinity ribbon and pointer chevron; uses transparent erase when mask_fill is None."""
-    cy_inf = cy + scale * 0.085
+    """Draw the woven infinity ribbon above a 45-degree tilted pointer chevron."""
+    cy_inf = cy - scale * 0.095
     rx, ry, sw = scale * 0.255, scale * 0.142, scale * 0.056
 
     full = _lemniscate_strand(cx, cy_inf, rx, ry, 0.0, math.tau, steps=160)
@@ -609,16 +609,19 @@ def _draw_woven_infinity_and_chevron(
         painter.setPen(QPen(ribbon, sw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawPath(over_arc)
 
-    tip_y = cy - scale * 0.235
+    painter.save()
+    painter.translate(cx, cy + scale * 0.165)
+    painter.rotate(-45.0)
     arrow = QPainterPath()
-    arrow.moveTo(cx, tip_y)
-    arrow.lineTo(cx - scale * 0.092, tip_y + scale * 0.155)
-    arrow.lineTo(cx, tip_y + scale * 0.118)
-    arrow.lineTo(cx + scale * 0.092, tip_y + scale * 0.155)
+    arrow.moveTo(0.0, -scale * 0.088)
+    arrow.lineTo(-scale * 0.088, scale * 0.072)
+    arrow.lineTo(0.0, scale * 0.036)
+    arrow.lineTo(scale * 0.088, scale * 0.072)
     arrow.closeSubpath()
     painter.setPen(QPen(chevron, max(1.0, scale * 0.012), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.setBrush(chevron)
     painter.drawPath(arrow)
+    painter.restore()
 
 
 def make_tray_icon(state: MoverState) -> QIcon:
