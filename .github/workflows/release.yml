@@ -32,8 +32,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $null = gh release view "${{ steps.ver.outputs.tag }}" 2>$null
-          $exists = ($LASTEXITCODE -eq 0)
+          $releases = gh release list --limit 200 --json tagName | ConvertFrom-Json
+          $exists = ($releases.tagName -contains "${{ steps.ver.outputs.tag }}")
           "exists=$($exists.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - name: Set up Python
@@ -60,14 +60,16 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file version_info.txt --name InfMouse app.py
           $iscc = @(
-            "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) {
             choco install innosetup -y --no-progress
-            $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
           & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
       - name: Publish GitHub Release
         if: steps.check.outputs.exists != 'true'
