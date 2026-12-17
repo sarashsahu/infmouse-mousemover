@@ -4,6 +4,10 @@
 
 A lightweight Windows desktop and system-tray utility that keeps your session awake only when you step away.
 
+## Release Notes
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
+
 ## Features
 
 - **Auto & Manual trigger modes** — `Auto` (default) watches `GetLastInputInfo` (`250 ms` poll) and yields immediately when you move the mouse (`> 3 px`) or type; `Manual` locks to **Keep Still** and runs only when you start/stop it from the orb, tray, or hotkey.
@@ -157,10 +161,6 @@ set_keep_awake(False)
 ```powershell
 python -m unittest -v
 ```
-
-## Release Notes
-
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark graphite UI overhaul, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
 
 ## Author & Feedback
 
