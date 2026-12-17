@@ -5,15 +5,20 @@ from __future__ import annotations
 from collections import deque
 import ctypes.wintypes as wintypes
 from dataclasses import dataclass
+import hashlib
 import json
 import math
+import os
 import random
 import re
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+import winreg
 
 from PyQt6.QtCore import QAbstractNativeEventFilter, QPointF, QRectF, QSettings, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -35,12 +40,13 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
-    QMessageBox,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QStyle,
@@ -78,7 +84,7 @@ from win_input import (
     unregister_session_notification,
 )
 
-APP_VERSION = "2.1"
+APP_VERSION = "2.2"
 APP_AUTHOR = "sarashsahu"
 FEEDBACK_EMAIL = "sarashsahu.me@gmail.com"
 GITHUB_REPO = "sarashsahu/infmouse-mousemover"
@@ -221,6 +227,11 @@ QPushButton#quitPill:hover {{
 }}
 QPushButton#topPill:pressed, QPushButton#quitPill:pressed {{
     background-color: #13161e;
+}}
+QPushButton#topPill:disabled {{
+    color: #64748b;
+    border-color: #232834;
+    background-color: #14171f;
 }}
 QFrame#modeSeg {{
     background-color: #14171f;
@@ -387,29 +398,48 @@ QPushButton#feedbackBtn:hover {{
     background-color: #1f2430;
     color: #f8fafc;
 }}
-QMessageBox {{
+QDialog#updateDialog {{
     background-color: #0e1015;
     color: #f1f5f9;
 }}
-QMessageBox QLabel {{
-    color: #cbd5e1;
+QLabel#updateTitle {{
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 600;
+}}
+QLabel#updateMeta {{
+    color: #8b96aa;
     font-size: 12px;
 }}
-QMessageBox QPushButton {{
+QProgressBar#updateProgress {{
     background-color: #171b24;
-    color: #cbd5e1;
     border: 1px solid #262c3a;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}}
+QProgressBar#updateProgress::chunk {{
+    background-color: #10b981;
+    border-radius: 3px;
+}}
+QPushButton#updatePrimary {{
+    background-color: #232937;
+    color: #f8fafc;
+    border: 1px solid #363f54;
     border-radius: 8px;
     font-size: 12px;
-    font-weight: 500;
-    min-width: 76px;
-    min-height: 28px;
-    padding: 0 12px;
+    font-weight: 600;
+    min-height: 30px;
+    padding: 0 14px;
 }}
-QMessageBox QPushButton:hover {{
-    border-color: #3a4358;
-    background-color: #1f2430;
-    color: #f8fafc;
+QPushButton#updatePrimary:hover {{
+    background-color: #2c3446;
+    border-color: #4b5773;
+}}
+QPushButton#updatePrimary:disabled {{
+    color: #64748b;
+    background-color: #171b24;
+    border-color: #232834;
 }}
 """
 
@@ -420,6 +450,9 @@ class ReleaseInfo:
     download_url: str
     is_direct_exe: bool
     notes: str = ""
+    sha256: str = ""
+    size: int = 0
+    is_setup_exe: bool = False
 
 
 def parse_version(raw: str) -> tuple[int, ...]:
@@ -460,8 +493,8 @@ def fetch_latest_github_release(
     if not tag or parse_version(tag) <= parse_version(current_version):
         return None
 
-    setup_url = ""
-    exe_url = ""
+    setup_asset: dict | None = None
+    exe_asset: dict | None = None
     for asset in data.get("assets") or ():
         if not isinstance(asset, dict):
             continue
@@ -469,23 +502,154 @@ def fetch_latest_github_release(
         url = str(asset.get("browser_download_url") or "")
         if not name.endswith(".exe") or not _is_trusted_github_url(url):
             continue
-        if "setup" in name and not setup_url:
-            setup_url = url
-        elif not exe_url:
-            exe_url = url
+        if "setup" in name and setup_asset is None:
+            setup_asset = asset
+        elif exe_asset is None:
+            exe_asset = asset
 
+    chosen = setup_asset or exe_asset
     release_page = str(data.get("html_url") or "")
-    download_url = setup_url or exe_url or (release_page if _is_trusted_github_url(release_page) else "")
+    download_url = (
+        str(chosen.get("browser_download_url") or "")
+        if chosen is not None
+        else (release_page if _is_trusted_github_url(release_page) else "")
+    )
     if not download_url:
         return None
+
+    sha256 = ""
+    size = 0
+    if chosen is not None:
+        raw_digest = str(chosen.get("digest") or "").strip().lower()
+        if raw_digest.startswith("sha256:"):
+            sha256 = raw_digest.split(":", 1)[1].strip()
+        try:
+            size = max(0, int(chosen.get("size") or 0))
+        except (TypeError, ValueError):
+            size = 0
 
     body = " ".join(line.strip() for line in str(data.get("body") or "").splitlines() if line.strip())
     notes = (body[:220].rstrip() + "...") if len(body) > 220 else body
     return ReleaseInfo(
         version=tag.lstrip("vV"),
         download_url=download_url,
-        is_direct_exe=bool(setup_url or exe_url),
+        is_direct_exe=chosen is not None,
         notes=notes,
+        sha256=sha256,
+        size=size,
+        is_setup_exe=setup_asset is not None,
+    )
+
+
+def download_release_installer(
+    release: ReleaseInfo,
+    dest_dir: str | None = None,
+    on_progress=None,
+    is_cancelled=None,
+    timeout: float = 25.0,
+) -> str:
+    """Download and verify a trusted GitHub release installer .exe to a temp file."""
+    if not _is_trusted_github_url(release.download_url):
+        raise ValueError("Untrusted download host")
+
+    target_dir = dest_dir or tempfile.gettempdir()
+    os.makedirs(target_dir, exist_ok=True)
+    safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", release.version or "latest")
+    final_path = os.path.join(target_dir, f"InfMouseSetup-{safe_ver}.exe")
+    part_path = final_path + ".part"
+
+    req = Request(
+        release.download_url,
+        headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": f"InfMouse/{APP_VERSION}",
+        },
+    )
+    hasher = hashlib.sha256()
+    downloaded = 0
+    header_magic = b""
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            final_url = resp.geturl() if hasattr(resp, "geturl") else release.download_url
+            if final_url and not _is_trusted_github_url(final_url):
+                raise ValueError("Redirected to untrusted download host")
+            total_hdr = resp.headers.get("Content-Length") if hasattr(resp, "headers") and resp.headers else None
+            try:
+                total = int(total_hdr) if total_hdr else release.size
+            except ValueError:
+                total = release.size
+
+            with open(part_path, "wb") as fp:
+                while True:
+                    if is_cancelled is not None and is_cancelled():
+                        raise RuntimeError("Download cancelled")
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    if len(header_magic) < 2:
+                        header_magic += chunk[: 2 - len(header_magic)]
+                    fp.write(chunk)
+                    hasher.update(chunk)
+                    downloaded += len(chunk)
+                    if on_progress is not None:
+                        on_progress(downloaded, total)
+
+        if downloaded <= 0 or header_magic != b"MZ":
+            raise RuntimeError("Downloaded file is not a valid Windows executable")
+        if release.size > 0 and downloaded != release.size:
+            raise RuntimeError("Downloaded file size mismatch")
+        if release.sha256 and hasher.hexdigest().lower() != release.sha256.lower():
+            raise RuntimeError("Checksum verification failed")
+        os.replace(part_path, final_path)
+        return final_path
+    except Exception:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+        raise
+
+
+def get_installed_relaunch_exe() -> str:
+    """Resolve the installed InfMouse.exe path to relaunch after silent setup."""
+    subkey = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B4A1D7E2-9F3C-4E12-8A45-7C2E9D401A01}_is1"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, subkey, 0, winreg.KEY_READ) as key:
+                loc, _ = winreg.QueryValueEx(key, "InstallLocation")
+                cand = os.path.join(str(loc).strip().strip('"'), "InfMouse.exe")
+                if cand:
+                    return cand
+        except OSError:
+            pass
+    if getattr(sys, "frozen", False):
+        return sys.executable
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "InfMouse", "InfMouse.exe")
+
+
+def launch_silent_update(installer_path: str, relaunch_exe: str) -> None:
+    """Run downloaded setup silently in a detached helper and relaunch InfMouse."""
+    env = os.environ.copy()
+    env["INFMOUSE_SETUP_EXE"] = os.path.abspath(installer_path)
+    env["INFMOUSE_RELAUNCH_EXE"] = os.path.abspath(relaunch_exe) if relaunch_exe else ""
+    script = (
+        "$p = Start-Process -FilePath $env:INFMOUSE_SETUP_EXE "
+        "-ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru; "
+        "if ($p.ExitCode -eq 0 -and $env:INFMOUSE_RELAUNCH_EXE -and (Test-Path $env:INFMOUSE_RELAUNCH_EXE)) "
+        "{ Start-Process -FilePath $env:INFMOUSE_RELAUNCH_EXE }; "
+        "Remove-Item -LiteralPath $env:INFMOUSE_SETUP_EXE -Force -ErrorAction SilentlyContinue"
+    )
+    flags = (
+        getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    )
+    subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+        env=env,
+        creationflags=flags,
+        close_fds=True,
     )
 
 
@@ -1062,10 +1226,108 @@ class MouseHeroButton(QPushButton):
         _draw_woven_infinity_and_chevron(painter, cx, cy, 98.0, ribbon, chevron_color, mask_fill=disc_fill)
 
 
+class UpdateDialog(QDialog):
+    """Dark in-app self-update dialog with live download progress and GitHub fallback."""
+
+    def __init__(self, release: ReleaseInfo, icon: QIcon, stylesheet: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("updateDialog")
+        self.setWindowTitle("InfMouse Update")
+        self.setWindowIcon(icon)
+        self.setStyleSheet(stylesheet)
+        self.setFixedWidth(360)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(12)
+
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        emblem = QLabel()
+        emblem.setPixmap(icon.pixmap(44, 44))
+        emblem.setFixedSize(44, 44)
+        head.addWidget(emblem, alignment=Qt.AlignmentFlag.AlignTop)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(4)
+        self._title_lbl = QLabel(f"InfMouse v{release.version} is available")
+        self._title_lbl.setObjectName("updateTitle")
+        self._meta_lbl = QLabel(f"Current version: v{APP_VERSION}")
+        self._meta_lbl.setObjectName("updateMeta")
+        text_col.addWidget(self._title_lbl)
+        text_col.addWidget(self._meta_lbl)
+        head.addLayout(text_col, 1)
+        root.addLayout(head)
+
+        desc_parts = []
+        if release.notes:
+            desc_parts.append(release.notes)
+        desc_parts.append(
+            "Updates automatically from GitHub and restarts InfMouse."
+            if release.is_setup_exe
+            else "Download the latest release directly from GitHub."
+        )
+        self._status_lbl = QLabel("\n\n".join(desc_parts))
+        self._status_lbl.setObjectName("updateMeta")
+        self._status_lbl.setWordWrap(True)
+        root.addWidget(self._status_lbl)
+
+        self._progress = QProgressBar()
+        self._progress.setObjectName("updateProgress")
+        self._progress.setRange(0, 100)
+        self._progress.setValue(0)
+        self._progress.setTextVisible(False)
+        self._progress.hide()
+        root.addWidget(self._progress)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self._skip_btn = QPushButton("Skip version")
+        self._skip_btn.setObjectName("topPill")
+        self._skip_btn.setFixedHeight(30)
+
+        self._later_btn = QPushButton("Later")
+        self._later_btn.setObjectName("topPill")
+        self._later_btn.setFixedHeight(30)
+
+        self._update_btn = QPushButton("Update Now" if release.is_setup_exe else "Download from GitHub")
+        self._update_btn.setObjectName("updatePrimary")
+        self._update_btn.setFixedHeight(30)
+
+        for btn in (self._skip_btn, self._later_btn, self._update_btn):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        btn_row.addWidget(self._skip_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self._later_btn)
+        btn_row.addWidget(self._update_btn)
+        root.addLayout(btn_row)
+
+    def buttons(self) -> list[QPushButton]:
+        return [self._update_btn, self._skip_btn, self._later_btn]
+
+    def set_progress(self, done: int, total: int) -> None:
+        self._progress.show()
+        if total > 0:
+            pct = min(100, round(done * 100 / total))
+            self._progress.setRange(0, 100)
+            self._progress.setValue(pct)
+            self._status_lbl.setText(f"Downloading update... {pct}% ({done / 1_048_576:.1f} / {total / 1_048_576:.1f} MB)")
+        else:
+            self._progress.setRange(0, 0)
+            self._status_lbl.setText(f"Downloading update... {done / 1_048_576:.1f} MB")
+        self.adjustSize()
+
+
 class InfMouseWindow(QWidget):
     """Playful, low-clutter keep-awake window backed by a system tray icon."""
 
     _update_check_ready = pyqtSignal(object, bool, bool)
+    _update_download_progress = pyqtSignal(int, int)
+    _update_download_done = pyqtSignal(str, str)
 
     def __init__(
         self,
@@ -1086,7 +1348,10 @@ class InfMouseWindow(QWidget):
         self._quitting = False
         self._tray_notified = False
         self._checking_updates = False
-        self._update_dialog: QMessageBox | None = None
+        self._downloading_update = False
+        self._download_cancelled = False
+        self._active_release: ReleaseInfo | None = None
+        self._update_dialog: UpdateDialog | None = None
         self._pending_path: list[tuple[int, int]] = []
         self._expected_step_pos: tuple[int, int] | None = None
         self._last_icon_state: MoverState | None = None
@@ -1114,6 +1379,8 @@ class InfMouseWindow(QWidget):
         self._register_initial_hotkey()
         register_session_notification(self._hwnd)
         self._update_check_ready.connect(self._on_update_check_ready)
+        self._update_download_progress.connect(self._on_download_progress)
+        self._update_download_done.connect(self._on_download_done)
         self._refresh_ui(idle_ms=0)
 
     def _build_ui(self) -> None:
@@ -1497,39 +1764,97 @@ class InfMouseWindow(QWidget):
             self._update_dialog.raise_()
             self._update_dialog.activateWindow()
             return
-        box = QMessageBox(self if self.isVisible() else None)
-        box.setStyleSheet(self.styleSheet())
-        box.setWindowIcon(self.windowIcon())
-        box.setWindowTitle("InfMouse Update")
-        box.setIconPixmap(self.windowIcon().pixmap(48, 48))
-        box.setText(f"InfMouse v{release.version} is available")
-        source_hint = (
-            "Click Download to get the latest setup directly from GitHub."
-            if release.is_direct_exe
-            else "Click Download to open the GitHub release."
-        )
-        notes_part = f"\n\n{release.notes}" if release.notes else ""
-        box.setInformativeText(f"Current version: v{APP_VERSION}{notes_part}\n\n{source_hint}")
-        download_btn = box.addButton("Download from GitHub", QMessageBox.ButtonRole.AcceptRole)
-        skip_btn = box.addButton("Skip version", QMessageBox.ButtonRole.ResetRole)
-        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(download_btn)
-        for btn in box.buttons():
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._active_release = release
+        self._download_cancelled = False
+        dlg = UpdateDialog(release, self.windowIcon(), self.styleSheet(), self if self.isVisible() else None)
+
+        def _on_update_clicked() -> None:
+            if not release.is_setup_exe:
+                QDesktopServices.openUrl(QUrl(release.download_url))
+                dlg.accept()
+                return
+            if dlg._update_btn.text() == "Open GitHub":
+                QDesktopServices.openUrl(QUrl(release.download_url))
+                dlg.accept()
+                return
+            self._start_in_app_update(release, dlg)
+
+        def _on_skip_clicked() -> None:
+            self._settings.setValue("skipped_version", release.version)
+            dlg.reject()
+
+        def _on_later_clicked() -> None:
+            if self._downloading_update:
+                self._download_cancelled = True
+            dlg.reject()
 
         def _on_finished(_result: int) -> None:
-            clicked = box.clickedButton()
-            if clicked == download_btn:
-                QDesktopServices.openUrl(QUrl(release.download_url))
-            elif clicked == skip_btn:
-                self._settings.setValue("skipped_version", release.version)
+            if self._downloading_update:
+                self._download_cancelled = True
             self._update_dialog = None
 
-        box.finished.connect(_on_finished)
-        self._update_dialog = box
-        box.show()
-        box.raise_()
-        box.activateWindow()
+        dlg._update_btn.clicked.connect(_on_update_clicked)
+        dlg._skip_btn.clicked.connect(_on_skip_clicked)
+        dlg._later_btn.clicked.connect(_on_later_clicked)
+        dlg.finished.connect(_on_finished)
+        self._update_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _start_in_app_update(self, release: ReleaseInfo, dlg: UpdateDialog) -> None:
+        if self._downloading_update:
+            return
+        self._downloading_update = True
+        self._download_cancelled = False
+        dlg._update_btn.setEnabled(False)
+        dlg._update_btn.setText("Downloading...")
+        dlg._skip_btn.setEnabled(False)
+        dlg._later_btn.setText("Cancel")
+        dlg.set_progress(0, release.size)
+
+        def _worker() -> None:
+            try:
+                path = download_release_installer(
+                    release,
+                    on_progress=lambda d, t: self._update_download_progress.emit(d, t) if not self._quitting else None,
+                    is_cancelled=lambda: self._quitting or self._download_cancelled,
+                )
+                err = ""
+            except Exception as exc:
+                path, err = "", str(exc) or "Download failed"
+            if not self._quitting:
+                self._update_download_done.emit(path, err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_download_progress(self, done: int, total: int) -> None:
+        if self._update_dialog is not None and self._downloading_update:
+            self._update_dialog.set_progress(done, total)
+
+    def _on_download_done(self, installer_path: str, error_msg: str) -> None:
+        self._downloading_update = False
+        if self._quitting:
+            return
+        dlg = self._update_dialog
+        if error_msg or not installer_path:
+            if dlg is not None and not self._download_cancelled:
+                dlg._status_lbl.setText(f"Update failed: {error_msg}. You can download manually from GitHub.")
+                dlg._progress.hide()
+                dlg._update_btn.setText("Open GitHub")
+                dlg._update_btn.setEnabled(True)
+                dlg._skip_btn.setEnabled(True)
+                dlg._later_btn.setText("Close")
+                dlg.adjustSize()
+            return
+        if dlg is not None:
+            dlg._progress.setRange(0, 0)
+            dlg._status_lbl.setText("Installing update and restarting InfMouse...")
+            dlg._later_btn.setEnabled(False)
+            dlg.adjustSize()
+        QApplication.processEvents()
+        launch_silent_update(installer_path, get_installed_relaunch_exe())
+        self.quit_app()
 
     def _init_autostart(self) -> None:
         cmd = get_startup_command(__file__)
@@ -1939,6 +2264,7 @@ class InfMouseWindow(QWidget):
         if self._quitting:
             return
         self._quitting = True
+        self._download_cancelled = True
         self._abort_motion()
         self._hero_btn._fx_timer.stop()
         self._poll_timer.stop()

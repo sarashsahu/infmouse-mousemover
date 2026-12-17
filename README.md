@@ -6,7 +6,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Release Notes
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.1** & **v2.0** changelog (automated GitHub release CI, dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, GitHub release update pop-up, and clean-upgrade dark installer).
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.2**, **v2.1** & **v2.0** changelog (in-app self-updater with SHA-256 verification & auto-relaunch, automated GitHub release CI, dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
 
 ## Features
 
@@ -17,7 +17,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.1** & **v2.0** change
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
 - **Lock-screen pause & auto-resume** — Subscribes to Windows session notifications (`WM_WTSSESSION_CHANGE`); stops immediately when the PC locks (`WTS_SESSION_LOCK`) and resumes your previous active/watching state as soon as you unlock (`WTS_SESSION_UNLOCK`).
 - **Live taskbar & tray status icons** — Updates both the system tray icon and Windows taskbar button (via explicit `AppUserModelID`, multi-DPI `16–64 px` icons, and `ITaskbarList3` overlay badges): sky-blue ring while **Watching**, bright emerald green while **Awake**, and muted slate while **Paused**, plus a custom dial with **6 dial colors** (`Prism`, `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet`).
-- **GitHub release update pop-up** — Checks `sarashsahu/infmouse-mousemover` GitHub Releases automatically (`4 s` after startup and every `12 h`, plus **Tray → Check for Updates**) and pops up a **Download from GitHub** prompt pointing directly to the release's `InfMouseSetup.exe` asset when a newer version is published.
+- **In-app GitHub auto-updater** — Checks `sarashsahu/infmouse-mousemover` GitHub Releases automatically (`4 s` after startup and every `12 h`, plus **Tray → Check for Updates**); clicking **Update Now** downloads the setup inside the app with live progress, verifies SHA-256 + PE signature/host integrity, installs silently, and relaunches InfMouse automatically.
 - **System tray, persistence & single instance** — Remembers mode, timings, dial color, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
 
 ## Quick Start
@@ -45,7 +45,7 @@ pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file 
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-This creates `dist\InfMouse.exe` (v2.1) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates `dist\InfMouse.exe` (v2.2) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 

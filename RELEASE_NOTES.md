@@ -1,5 +1,19 @@
 # Release Notes
 
+## InfMouse v2.2 (2026-12-17)
+
+### Highlights
+
+- **In-App Self-Updater & Automatic Relaunch (`app.py`)**
+  - Replaced browser-only downloads with a built-in dark `UpdateDialog` (**Update Now**) featuring live MB/percentage progress, SHA-256 + PE header + redirected GitHub host verification, silent installer execution, and automatic relaunch into the new version.
+  - Falls back cleanly to opening the GitHub release if a download fails or no setup `.exe` is attached.
+
+### Verification
+
+- Automated test suite: `16` tests passing via `python -m unittest -v`.
+
+---
+
 ## InfMouse v2.1 (2026-12-17)
 
 ### Highlights

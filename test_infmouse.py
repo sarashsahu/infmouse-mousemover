@@ -492,6 +492,7 @@ class WindowUiTests(unittest.TestCase):
                 win.quit_app()
 
     def test_github_update_parser_fetch_and_popup_flow(self) -> None:
+        import hashlib
         import io
         import json
 
@@ -503,64 +504,104 @@ class WindowUiTests(unittest.TestCase):
                 self.assertGreater(infmouse_app.parse_version("v2.1"), infmouse_app.parse_version("2.0"))
                 self.assertEqual(infmouse_app.parse_version("v2.0-beta.1"), (2,))
 
+                exe_bytes = b"MZ" + b"\x90" * 1024
+                exe_sha = hashlib.sha256(exe_bytes).hexdigest()
                 payload = json.dumps({
-                    "tag_name": "v2.1",
+                    "tag_name": "v2.3",
                     "draft": False,
                     "prerelease": False,
-                    "html_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/tag/v2.1",
+                    "html_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/tag/v2.3",
                     "body": "Faster dial transitions\nFix tray tooltip",
                     "assets": [
                         {
                             "name": "InfMouse.exe",
-                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.1/InfMouse.exe",
+                            "size": 100,
+                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.3/InfMouse.exe",
                         },
                         {
                             "name": "InfMouseSetup.exe",
-                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.1/InfMouseSetup.exe",
+                            "size": len(exe_bytes),
+                            "digest": f"sha256:{exe_sha}",
+                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.3/InfMouseSetup.exe",
                         },
                     ],
                 }).encode("utf-8")
 
                 class _FakeResp(io.BytesIO):
+                    def __init__(self, data: bytes, final_url: str = "https://objects.githubusercontent.com/test.exe") -> None:
+                        super().__init__(data)
+                        self._url = final_url
+                        self.headers = {"Content-Length": str(len(data))}
+
+                    def geturl(self) -> str:
+                        return self._url
+
                     def __enter__(self):
                         return self
+
                     def __exit__(self, *args):
                         return False
 
                 with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(payload)):
-                    rel = infmouse_app.fetch_latest_github_release(current_version="2.0")
+                    rel = infmouse_app.fetch_latest_github_release(current_version="2.2")
                 self.assertIsNotNone(rel)
                 assert rel is not None
-                self.assertEqual(rel.version, "2.1")
+                self.assertEqual(rel.version, "2.3")
                 self.assertTrue(rel.is_direct_exe)
+                self.assertTrue(rel.is_setup_exe)
+                self.assertEqual(rel.sha256, exe_sha)
                 self.assertTrue(rel.download_url.endswith("/InfMouseSetup.exe"))
 
                 # Reject untrusted non-GitHub download hosts.
                 bad_payload = json.dumps({
-                    "tag_name": "v2.1",
+                    "tag_name": "v2.3",
                     "html_url": "https://evil.example.com/InfMouseSetup.exe",
                     "assets": [{"name": "InfMouseSetup.exe", "browser_download_url": "https://evil.example.com/InfMouseSetup.exe"}],
                 }).encode("utf-8")
                 with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(bad_payload)):
-                    self.assertIsNone(infmouse_app.fetch_latest_github_release(current_version="2.0"))
+                    self.assertIsNone(infmouse_app.fetch_latest_github_release(current_version="2.2"))
 
-                # Popup Download button opens direct GitHub URL; Skip persists version.
+                # Verify installer downloader checks checksum + redirect URL and writes clean file.
+                with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(exe_bytes)):
+                    downloaded = infmouse_app.download_release_installer(rel, dest_dir=tmpdir)
+                self.assertTrue(os.path.isfile(downloaded))
+                with open(downloaded, "rb") as fp:
+                    self.assertEqual(fp.read(), exe_bytes)
+
+                with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(b"MZ" + b"bad" * 342)):
+                    with self.assertRaises(RuntimeError):
+                        infmouse_app.download_release_installer(rel, dest_dir=tmpdir)
+                self.assertFalse(os.path.exists(downloaded + ".part"))
+
+                # In-app Update Now launches silent setup + relaunch cleanly.
                 win._on_update_check_ready(rel, False, False)
                 self.assertIsNotNone(win._update_dialog)
+                assert win._update_dialog is not None
+                with mock.patch.object(infmouse_app, "launch_silent_update") as launcher, \
+                     mock.patch.object(win, "quit_app") as quit_mock:
+                    win._on_download_done(downloaded, "")
+                launcher.assert_called_once()
+                self.assertEqual(launcher.call_args.args[0], downloaded)
+                quit_mock.assert_called_once()
+                win._update_dialog.close()
+
+                # Non-setup release opens browser via Download from GitHub; Skip persists version.
+                web_rel = infmouse_app.ReleaseInfo("2.4", "https://github.com/sarashsahu/infmouse-mousemover/releases/tag/v2.4", False, is_setup_exe=False)
+                win._on_update_check_ready(web_rel, False, False)
                 assert win._update_dialog is not None
                 dl_btn = next(b for b in win._update_dialog.buttons() if "Download" in b.text())
                 with mock.patch("PyQt6.QtGui.QDesktopServices.openUrl") as open_url:
                     dl_btn.click()
                     self._qt_app.processEvents()
                 open_url.assert_called_once()
-                self.assertEqual(open_url.call_args.args[0].toString(), rel.download_url)
+                self.assertEqual(open_url.call_args.args[0].toString(), web_rel.download_url)
 
                 win._on_update_check_ready(rel, False, False)
                 assert win._update_dialog is not None
                 skip_btn = next(b for b in win._update_dialog.buttons() if "Skip" in b.text())
                 skip_btn.click()
                 self._qt_app.processEvents()
-                self.assertEqual(win._settings.value("skipped_version", "", type=str), "2.1")
+                self.assertEqual(win._settings.value("skipped_version", "", type=str), "2.3")
 
                 # Skipped version stays suppressed for background checks, but opens on manual check.
                 win._on_update_check_ready(rel, False, False)
