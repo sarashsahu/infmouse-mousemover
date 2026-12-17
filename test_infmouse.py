@@ -147,13 +147,17 @@ class WindowUiTests(unittest.TestCase):
         cls._qt_app = QApplication.instance() or QApplication([])
         cls._qt_app.setStyle("Fusion")
 
-    def _make_window(self, settings_path: str, startup_subkey: str | None = None):
+    def _make_window(self, settings_path: str, startup_subkey: str | None = None, check_updates: bool = False):
         from PyQt6.QtCore import QSettings
         import app as infmouse_app
 
         settings = QSettings(settings_path, QSettings.Format.IniFormat)
         subkey = startup_subkey or f"Software\\InfMouseTest_{os.getpid()}"
-        return infmouse_app, infmouse_app.InfMouseWindow(settings=settings, startup_subkey=subkey)
+        return infmouse_app, infmouse_app.InfMouseWindow(
+            settings=settings,
+            startup_subkey=subkey,
+            check_updates=check_updates,
+        )
 
     def test_window_widgets_and_state_rendering(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -484,6 +488,85 @@ class WindowUiTests(unittest.TestCase):
                     win.on_taskbar_created()
                     self.assertGreaterEqual(overlay_mock.call_count, 3)
                     win_input.destroy_icon(overlay_mock.call_args.args[1])
+            finally:
+                win.quit_app()
+
+    def test_github_update_parser_fetch_and_popup_flow(self) -> None:
+        import io
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "infmouse.ini")
+            infmouse_app, win = self._make_window(settings_path)
+            try:
+                self.assertEqual(infmouse_app.parse_version("v2.0"), infmouse_app.parse_version("2.0.0"))
+                self.assertGreater(infmouse_app.parse_version("v2.1"), infmouse_app.parse_version("2.0"))
+                self.assertEqual(infmouse_app.parse_version("v2.0-beta.1"), (2,))
+
+                payload = json.dumps({
+                    "tag_name": "v2.1",
+                    "draft": False,
+                    "prerelease": False,
+                    "html_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/tag/v2.1",
+                    "body": "Faster dial transitions\nFix tray tooltip",
+                    "assets": [
+                        {
+                            "name": "InfMouse.exe",
+                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.1/InfMouse.exe",
+                        },
+                        {
+                            "name": "InfMouseSetup.exe",
+                            "browser_download_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/download/v2.1/InfMouseSetup.exe",
+                        },
+                    ],
+                }).encode("utf-8")
+
+                class _FakeResp(io.BytesIO):
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, *args):
+                        return False
+
+                with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(payload)):
+                    rel = infmouse_app.fetch_latest_github_release(current_version="2.0")
+                self.assertIsNotNone(rel)
+                assert rel is not None
+                self.assertEqual(rel.version, "2.1")
+                self.assertTrue(rel.is_direct_exe)
+                self.assertTrue(rel.download_url.endswith("/InfMouseSetup.exe"))
+
+                # Reject untrusted non-GitHub download hosts.
+                bad_payload = json.dumps({
+                    "tag_name": "v2.1",
+                    "html_url": "https://evil.example.com/InfMouseSetup.exe",
+                    "assets": [{"name": "InfMouseSetup.exe", "browser_download_url": "https://evil.example.com/InfMouseSetup.exe"}],
+                }).encode("utf-8")
+                with mock.patch.object(infmouse_app, "urlopen", return_value=_FakeResp(bad_payload)):
+                    self.assertIsNone(infmouse_app.fetch_latest_github_release(current_version="2.0"))
+
+                # Popup Download button opens direct GitHub URL; Skip persists version.
+                win._on_update_check_ready(rel, False, False)
+                self.assertIsNotNone(win._update_dialog)
+                assert win._update_dialog is not None
+                dl_btn = next(b for b in win._update_dialog.buttons() if "Download" in b.text())
+                with mock.patch("PyQt6.QtGui.QDesktopServices.openUrl") as open_url:
+                    dl_btn.click()
+                    self._qt_app.processEvents()
+                open_url.assert_called_once()
+                self.assertEqual(open_url.call_args.args[0].toString(), rel.download_url)
+
+                win._on_update_check_ready(rel, False, False)
+                assert win._update_dialog is not None
+                skip_btn = next(b for b in win._update_dialog.buttons() if "Skip" in b.text())
+                skip_btn.click()
+                self._qt_app.processEvents()
+                self.assertEqual(win._settings.value("skipped_version", "", type=str), "2.1")
+
+                # Skipped version stays suppressed for background checks, but opens on manual check.
+                win._on_update_check_ready(rel, False, False)
+                self.assertIsNone(win._update_dialog)
+                win._on_update_check_ready(rel, True, False)
+                self.assertIsNotNone(win._update_dialog)
             finally:
                 win.quit_app()
 

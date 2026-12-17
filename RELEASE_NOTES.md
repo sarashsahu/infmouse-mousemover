@@ -20,6 +20,9 @@
   - Updated **Gentle Move** to follow smooth circular paths (`generate_circle_path`) with configurable `8–150 px` radius clamped to the active monitor, returning cleanly to the starting position.
   - Subscribed to `WM_WTSSESSION_CHANGE` (`WTSRegisterSessionNotification`) so InfMouse stops cleanly on Windows lock (`WTS_SESSION_LOCK`) and restores its prior `Auto`/`Manual` state on unlock (`WTS_SESSION_UNLOCK`).
 
+- **GitHub Release Update Pop-up (`app.py`)**
+  - Checks `https://api.github.com/repos/sarashsahu/infmouse-mousemover/releases/latest` automatically on startup (`4 s`) and every `12 h` (plus **Tray → Check for Updates**), displaying a dark update dialog with **Download from GitHub** (opens the direct `InfMouseSetup.exe` release asset URL), **Skip version**, and **Later**.
+
 - **Clean Upgrade Installer & Version Metadata (`installer.iss`, `version_info.txt`)**
   - Added Windows PE version metadata (`2.0.0.0`, `sarashsahu`, `Copyright (C) 2026 sarashsahu`).
   - Upgraded `InfMouseSetup.exe` with `WizardStyle=modern dark`, custom dark/rainbow sidebar artwork (`assets/wizard_banner.png`), circular `assets/logo.png`, and automatic process termination + silent uninstall of any previous version before installing v2.0.

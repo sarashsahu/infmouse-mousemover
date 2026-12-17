@@ -17,6 +17,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.0** changelog (dark g
 - **UIPI / OS-block awareness** — Checks `SendInput` return values and surfaces `OS blocked input · retrying` instead of counting failed pings when an elevated window or lock screen blocks synthetic input.
 - **Lock-screen pause & auto-resume** — Subscribes to Windows session notifications (`WM_WTSSESSION_CHANGE`); stops immediately when the PC locks (`WTS_SESSION_LOCK`) and resumes your previous active/watching state as soon as you unlock (`WTS_SESSION_UNLOCK`).
 - **Live taskbar & tray status icons** — Updates both the system tray icon and Windows taskbar button (via explicit `AppUserModelID`, multi-DPI `16–64 px` icons, and `ITaskbarList3` overlay badges): sky-blue ring while **Watching**, bright emerald green while **Awake**, and muted slate while **Paused**, plus a custom dial with **6 dial colors** (`Prism`, `Emerald`, `Electric`, `Neon Rose`, `Solar`, `Ultraviolet`).
+- **GitHub release update pop-up** — Checks `sarashsahu/infmouse-mousemover` GitHub Releases automatically (`4 s` after startup and every `12 h`, plus **Tray → Check for Updates**) and pops up a **Download from GitHub** prompt pointing directly to the release's `InfMouseSetup.exe` asset when a newer version is published.
 - **System tray, persistence & single instance** — Remembers mode, timings, dial color, and hotkey via `QSettings`, minimizes to the tray on close, supports `--minimized` / **Start with Windows** (`HKCU\...\Run`), and raises the existing window if launched a second time.
 
 ## Quick Start
@@ -142,7 +143,7 @@ set_keep_awake(False)
 
 ## Project Structure
 
-- `app.py` — PyQt6 window, `MouseHeroButton` dial, live taskbar & tray icons, `CleanCheckBox`, `QSettings` persistence, single-instance IPC, and native Win32 hotkey/session/taskbar filter
+- `app.py` — PyQt6 window, `MouseHeroButton` dial, live taskbar & tray icons, `CleanCheckBox`, GitHub Releases update checker, `QSettings` persistence, single-instance IPC, and native Win32 hotkey/session/taskbar filter
 - `motion.py` — Smoothstep circular (`generate_circle_path`) & cubic Bezier path generators, `pick_natural_target`, and `IdleStateTracker`
 - `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`, `WTSRegisterSessionNotification`, and `ITaskbarList3` `TaskbarOverlay`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
