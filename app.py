@@ -84,7 +84,7 @@ from win_input import (
     unregister_session_notification,
 )
 
-APP_VERSION = "2.2"
+APP_VERSION = "2.3"
 APP_AUTHOR = "sarashsahu"
 FEEDBACK_EMAIL = "sarashsahu.me@gmail.com"
 GITHUB_REPO = "sarashsahu/infmouse-mousemover"
@@ -404,11 +404,30 @@ QDialog#updateDialog {{
 }}
 QLabel#updateTitle {{
     color: #f8fafc;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
 }}
 QLabel#updateMeta {{
     color: #8b96aa;
+    font-size: 12px;
+}}
+QLabel#updateVerPill {{
+    background-color: #11221d;
+    color: #34d399;
+    border: 1px solid #1f4d3d;
+    border-radius: 6px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+}}
+QFrame#updateNotesCard {{
+    background-color: #14171f;
+    border: 1px solid #232834;
+    border-radius: 10px;
+}}
+QLabel#updateNotesText {{
+    color: #cbd5e1;
     font-size: 12px;
 }}
 QProgressBar#updateProgress {{
@@ -471,6 +490,41 @@ def _is_trusted_github_url(url: str) -> bool:
     return parsed.scheme == "https" and (parsed.hostname or "").lower() in _ALLOWED_GITHUB_HOSTS
 
 
+def _format_release_notes(raw_body: str) -> str:
+    """Extract clean bullet lines for the latest release block without raw Markdown noise."""
+    lines: list[str] = []
+    seen_release_heading = False
+    for raw in str(raw_body or "").splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s == "---":
+            if seen_release_heading:
+                break
+            continue
+        if s.startswith("## "):
+            if seen_release_heading:
+                break
+            seen_release_heading = True
+            continue
+        if s.startswith("# ") or s.startswith("### "):
+            continue
+        clean = re.sub(r"`([^`]+)`", r"\1", s)
+        clean = re.sub(r"\*\*([^*]+)\*\*", r"\1", clean)
+        clean = re.sub(r"\s*\([A-Za-z0-9_./-]+\.(?:py|yml|iss|txt|md|png|ico)[^)]*\)", "", clean)
+        if clean.startswith("- "):
+            clean = clean[2:].strip()
+            if len(clean) > 120:
+                clean = clean[:117].rstrip() + "..."
+            lines.append(f"• {clean}")
+        elif not lines:
+            lines.append(clean)
+        if len(lines) >= 4:
+            break
+    result = "\n".join(lines)
+    return (result[:320].rstrip() + "...") if len(result) > 320 else result
+
+
 def fetch_latest_github_release(
     api_url: str = GITHUB_RELEASES_API,
     current_version: str = APP_VERSION,
@@ -528,8 +582,7 @@ def fetch_latest_github_release(
         except (TypeError, ValueError):
             size = 0
 
-    body = " ".join(line.strip() for line in str(data.get("body") or "").splitlines() if line.strip())
-    notes = (body[:220].rstrip() + "...") if len(body) > 220 else body
+    notes = _format_release_notes(str(data.get("body") or ""))
     return ReleaseInfo(
         version=tag.lstrip("vV"),
         download_url=download_url,
@@ -738,9 +791,9 @@ def _draw_woven_infinity_and_chevron(
     chevron: QColor,
     mask_fill: QColor | None = None,
 ) -> None:
-    """Draw the woven infinity ribbon above a 45-degree tilted pointer chevron."""
-    cy_inf = cy - scale * 0.095
-    rx, ry, sw = scale * 0.255, scale * 0.142, scale * 0.056
+    """Draw the woven infinity ribbon above a 45-degree tilted mouse cursor."""
+    cy_inf = cy - scale * 0.10
+    rx, ry, sw = scale * 0.248, scale * 0.136, scale * 0.056
 
     full = _lemniscate_strand(cx, cy_inf, rx, ry, 0.0, math.tau, steps=160)
     full.closeSubpath()
@@ -774,17 +827,20 @@ def _draw_woven_infinity_and_chevron(
         painter.drawPath(over_arc)
 
     painter.save()
-    painter.translate(cx, cy + scale * 0.165)
+    painter.translate(cx + scale * 0.012, cy + scale * 0.168)
     painter.rotate(-45.0)
-    arrow = QPainterPath()
-    arrow.moveTo(0.0, -scale * 0.088)
-    arrow.lineTo(-scale * 0.088, scale * 0.072)
-    arrow.lineTo(0.0, scale * 0.036)
-    arrow.lineTo(scale * 0.088, scale * 0.072)
-    arrow.closeSubpath()
-    painter.setPen(QPen(chevron, max(1.0, scale * 0.012), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    cursor = QPainterPath()
+    cursor.moveTo(0.0, -scale * 0.116)
+    cursor.lineTo(-scale * 0.092, scale * 0.048)
+    cursor.lineTo(-scale * 0.026, scale * 0.028)
+    cursor.lineTo(-scale * 0.026, scale * 0.106)
+    cursor.lineTo(scale * 0.026, scale * 0.106)
+    cursor.lineTo(scale * 0.026, scale * 0.028)
+    cursor.lineTo(scale * 0.092, scale * 0.048)
+    cursor.closeSubpath()
+    painter.setPen(QPen(chevron, max(1.0, scale * 0.018), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.setBrush(chevron)
-    painter.drawPath(arrow)
+    painter.drawPath(cursor)
     painter.restore()
 
 
@@ -1227,7 +1283,7 @@ class MouseHeroButton(QPushButton):
 
 
 class UpdateDialog(QDialog):
-    """Dark in-app self-update dialog with live download progress and GitHub fallback."""
+    """Dark in-app self-update dialog with version badge, notes card, and live progress."""
 
     def __init__(self, release: ReleaseInfo, icon: QIcon, stylesheet: str, parent=None) -> None:
         super().__init__(parent)
@@ -1235,7 +1291,8 @@ class UpdateDialog(QDialog):
         self.setWindowTitle("InfMouse Update")
         self.setWindowIcon(icon)
         self.setStyleSheet(stylesheet)
-        self.setFixedWidth(360)
+        self.setFixedWidth(380)
+        self._dl_start_t = 0.0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
@@ -1249,25 +1306,42 @@ class UpdateDialog(QDialog):
         head.addWidget(emblem, alignment=Qt.AlignmentFlag.AlignTop)
 
         text_col = QVBoxLayout()
-        text_col.setSpacing(4)
-        self._title_lbl = QLabel(f"InfMouse v{release.version} is available")
+        text_col.setSpacing(6)
+        self._title_lbl = QLabel("InfMouse Update Available")
         self._title_lbl.setObjectName("updateTitle")
-        self._meta_lbl = QLabel(f"Current version: v{APP_VERSION}")
-        self._meta_lbl.setObjectName("updateMeta")
         text_col.addWidget(self._title_lbl)
-        text_col.addWidget(self._meta_lbl)
+
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(8)
+        ver_pill = QLabel(f"v{APP_VERSION}  →  v{release.version}")
+        ver_pill.setObjectName("updateVerPill")
+        badge_row.addWidget(ver_pill)
+        if release.size > 0:
+            size_lbl = QLabel(f"{release.size / 1_048_576:.1f} MB")
+            size_lbl.setObjectName("updateMeta")
+            badge_row.addWidget(size_lbl)
+        badge_row.addStretch(1)
+        text_col.addLayout(badge_row)
         head.addLayout(text_col, 1)
         root.addLayout(head)
 
-        desc_parts = []
         if release.notes:
-            desc_parts.append(release.notes)
-        desc_parts.append(
-            "Updates automatically from GitHub and restarts InfMouse."
+            notes_card = QFrame()
+            notes_card.setObjectName("updateNotesCard")
+            notes_layout = QVBoxLayout(notes_card)
+            notes_layout.setContentsMargins(12, 10, 12, 10)
+            notes_layout.setSpacing(4)
+            notes_lbl = QLabel(release.notes)
+            notes_lbl.setObjectName("updateNotesText")
+            notes_lbl.setWordWrap(True)
+            notes_layout.addWidget(notes_lbl)
+            root.addWidget(notes_card)
+
+        self._status_lbl = QLabel(
+            "Downloads, verifies SHA-256, and restarts automatically."
             if release.is_setup_exe
-            else "Download the latest release directly from GitHub."
+            else "Open GitHub Releases to download the latest version."
         )
-        self._status_lbl = QLabel("\n\n".join(desc_parts))
         self._status_lbl.setObjectName("updateMeta")
         self._status_lbl.setWordWrap(True)
         root.addWidget(self._status_lbl)
@@ -1284,15 +1358,15 @@ class UpdateDialog(QDialog):
         btn_row.setSpacing(8)
         self._skip_btn = QPushButton("Skip version")
         self._skip_btn.setObjectName("topPill")
-        self._skip_btn.setFixedHeight(30)
+        self._skip_btn.setFixedHeight(32)
 
         self._later_btn = QPushButton("Later")
         self._later_btn.setObjectName("topPill")
-        self._later_btn.setFixedHeight(30)
+        self._later_btn.setFixedHeight(32)
 
         self._update_btn = QPushButton("Update Now" if release.is_setup_exe else "Download from GitHub")
         self._update_btn.setObjectName("updatePrimary")
-        self._update_btn.setFixedHeight(30)
+        self._update_btn.setFixedHeight(32)
 
         for btn in (self._skip_btn, self._later_btn, self._update_btn):
             btn.setAutoDefault(False)
@@ -1310,15 +1384,22 @@ class UpdateDialog(QDialog):
         return [self._update_btn, self._skip_btn, self._later_btn]
 
     def set_progress(self, done: int, total: int) -> None:
+        if self._dl_start_t <= 0.0:
+            self._dl_start_t = time.monotonic()
+        elapsed = max(0.25, time.monotonic() - self._dl_start_t)
+        speed_mbs = (done / 1_048_576) / elapsed
+        speed_text = f" · {speed_mbs:.1f} MB/s" if done > 262_144 else ""
         self._progress.show()
         if total > 0:
             pct = min(100, round(done * 100 / total))
             self._progress.setRange(0, 100)
             self._progress.setValue(pct)
-            self._status_lbl.setText(f"Downloading update... {pct}% ({done / 1_048_576:.1f} / {total / 1_048_576:.1f} MB)")
+            self._status_lbl.setText(
+                f"Downloading update... {pct}% ({done / 1_048_576:.1f} / {total / 1_048_576:.1f} MB{speed_text})"
+            )
         else:
             self._progress.setRange(0, 0)
-            self._status_lbl.setText(f"Downloading update... {done / 1_048_576:.1f} MB")
+            self._status_lbl.setText(f"Downloading update... {done / 1_048_576:.1f} MB{speed_text}")
         self.adjustSize()
 
 

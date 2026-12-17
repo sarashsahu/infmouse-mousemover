@@ -6,7 +6,7 @@ A lightweight Windows desktop and system-tray utility that keeps your session aw
 
 ## Release Notes
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.2**, **v2.1** & **v2.0** changelog (in-app self-updater with SHA-256 verification & auto-relaunch, automated GitHub release CI, dark graphite UI overhaul, redesigned `45°`-tilted emblem, live taskbar overlay badges, `Auto`/`Manual` & circular `Gentle Move` modes, lock-screen auto-resume, and clean-upgrade dark installer).
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full **v2.3** changelog (optimized smaller build, upgraded update pop-up with clean release notes & live speed, sculpted `-45°` cursor emblem, in-app self-updater, automated GitHub release CI, and dark graphite UI).
 
 ## Features
 
@@ -41,11 +41,11 @@ pythonw app.py --minimized
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file version_info.txt --name InfMouse app.py
+python build_exe.py
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-This creates `dist\InfMouse.exe` (v2.2) and the dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
+This creates the size-optimized `dist\InfMouse.exe` (v2.3) and dark-themed setup wizard `dist\InfMouseSetup.exe` (stops any running instance, removes any previous installed version automatically, adds Start Menu & Desktop shortcuts, optional Windows startup `--minimized`, and standard *Installed apps* uninstaller). On first launch, `InfMouse.exe` also registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized` (toggleable anytime from **Tune → Start with Windows** or the tray menu).
 
 ## Controls & Settings
 
@@ -147,6 +147,7 @@ set_keep_awake(False)
 - `motion.py` — Smoothstep circular (`generate_circle_path`) & cubic Bezier path generators, `pick_natural_target`, and `IdleStateTracker`
 - `win_input.py` — Win32 `ctypes` bindings (`GetLastInputInfo`, `MonitorFromPoint`, `GetMonitorInfoW`, `SendInput`, `SetThreadExecutionState`, `RegisterHotKey`, `WTSRegisterSessionNotification`, and `ITaskbarList3` `TaskbarOverlay`)
 - `test_infmouse.py` — Unit and PyQt6 UI tests
+- `build_exe.py` — Size-optimized PyInstaller build script that prunes unused Qt6/stdlib binaries
 - `installer.iss` / `version_info.txt` — Dark-themed Inno Setup 6 installer (`InfMouseSetup.exe`) and Windows PE version metadata
 - `assets/logo.png`, `assets/wizard_banner.png`, `InfMouse.ico` — Circular logo, dark setup banner, and multi-resolution Windows icon
 - `RELEASE_NOTES.md` — Changelog and release highlights for InfMouse v2.0

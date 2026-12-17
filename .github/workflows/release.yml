@@ -58,7 +58,7 @@ jobs:
         if: steps.check.outputs.exists != 'true' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --onefile --windowed --icon InfMouse.ico --version-file version_info.txt --name InfMouse app.py
+          python build_exe.py
           $iscc = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"

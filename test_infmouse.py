@@ -511,7 +511,7 @@ class WindowUiTests(unittest.TestCase):
                     "draft": False,
                     "prerelease": False,
                     "html_url": "https://github.com/sarashsahu/infmouse-mousemover/releases/tag/v2.3",
-                    "body": "Faster dial transitions\nFix tray tooltip",
+                    "body": "# Release Notes\n\n## InfMouse v2.3\n### Highlights\n- **Faster** dial transitions (`app.py`)\n- Fix tray tooltip\n\n---\n\n## InfMouse v2.2\n- Old item skipped",
                     "assets": [
                         {
                             "name": "InfMouse.exe",
@@ -550,6 +550,9 @@ class WindowUiTests(unittest.TestCase):
                 self.assertTrue(rel.is_direct_exe)
                 self.assertTrue(rel.is_setup_exe)
                 self.assertEqual(rel.sha256, exe_sha)
+                self.assertIn("• Faster dial transitions", rel.notes)
+                self.assertNotIn("Old item skipped", rel.notes)
+                self.assertNotIn("#", rel.notes)
                 self.assertTrue(rel.download_url.endswith("/InfMouseSetup.exe"))
 
                 # Reject untrusted non-GitHub download hosts.

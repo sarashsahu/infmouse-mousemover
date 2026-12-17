@@ -1,5 +1,5 @@
 #define MyAppName "InfMouse"
-#define MyAppVersion "2.2"
+#define MyAppVersion "2.3"
 #define MyAppPublisher "sarashsahu"
 #define MyAppEmail "mailto:sarashsahu.me@gmail.com"
 #define MyAppExeName "InfMouse.exe"
@@ -15,12 +15,12 @@ AppPublisherURL={#MyAppEmail}
 AppSupportURL={#MyAppEmail}
 AppUpdatesURL={#MyAppEmail}
 AppCopyright=Copyright (C) 2026 {#MyAppPublisher}
-VersionInfoVersion=2.2.0.0
+VersionInfoVersion=2.3.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Installer
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppPublisher}
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=2.2.0.0
+VersionInfoProductVersion=2.3.0.0
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest

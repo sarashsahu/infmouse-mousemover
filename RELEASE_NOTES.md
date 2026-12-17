@@ -1,5 +1,21 @@
 # Release Notes
 
+## InfMouse v2.3 (2026-12-17)
+
+### Highlights
+
+- **Smaller, Faster Executable (`build_exe.py`)**
+  - Trimmed unused Qt6 libraries, software OpenGL (`opengl32sw.dll`), PDF/SVG engines, locale `.qm` files, and unused stdlib extensions, shrinking the standalone `.exe` and setup footprint significantly.
+- **Improved Update Pop-up & Sculpted Logo (`app.py`, `assets/logo.png`)**
+  - Upgraded `UpdateDialog` with a `v<current> → v<latest>` pill, installer size readout, clean formatted **What's new** card (filtering out raw Markdown and older versions), and live download speed (`MB/s`).
+  - Refined the circular emblem with a sculpted `-45°`-tilted mouse cursor and subtle dial bezel ring.
+
+### Verification
+
+- Automated test suite: `16` tests passing via `python -m unittest -v`.
+
+---
+
 ## InfMouse v2.2 (2026-12-17)
 
 ### Highlights
